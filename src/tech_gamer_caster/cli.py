@@ -227,6 +227,31 @@ def cmd_groq_test(args) -> int:
     return 0
 
 
+def cmd_ai_providers(args) -> int:
+    """List AI presets + (optionally) recognise a pasted sample key prefix."""
+    from .brain.presets import PRESETS, detect_provider_from_key, mask_key
+    from .secrets_store import key_status
+    print("AI PROVIDER PRESETS — Settings mein koi bhi key paste karo, app recognize kar lega:")
+    print(f"{'provider':<12} {'base URL':<52} {'default model':<28} key configured?")
+    for pid, preset in PRESETS.items():
+        if pid == "template":
+            status = "— (offline)"
+        elif pid == "ollama":
+            status = "— (local)"
+        else:
+            st = key_status(pid)
+            status = f"{st['source']} {st['masked']}" if st["configured"] else "no"
+        print(f"{pid:<12} {preset.base_url:<52} {preset.default_model:<28} {status}")
+    if getattr(args, "sample_key", None):
+        det = detect_provider_from_key(args.sample_key)
+        print(f"\nsample key {mask_key(args.sample_key)} -> {det['provider_id']} "
+              f"(confidence {det['confidence']:.2f}): {det['note']}")
+        print("(yeh sirf prefix recognition demo hai — asli key Settings se save karo)")
+    print("\nKey save karna: desktop AI Engine page ya web dashboard AI card se paste karo,")
+    print("ya env var set karo (GROQ_API_KEY / OPENAI_API_KEY / ...). Keys config/SQLite/git mein nahi jati.")
+    return 0
+
+
 def cmd_doctor(args) -> int:
     checks = {}
     for mod, label in [("PySide6", "desktop UI"), ("cv2", "OpenCV vision"),
@@ -243,6 +268,8 @@ def cmd_doctor(args) -> int:
     print(f"  GROQ_API_KEY set  : {bool(cfg.groq_api_key)} (from environment only, never logged)")
     print(f"  OBS_PASSWORD set  : {bool(cfg.obs_password)}")
     print(f"  tts_provider      : {cfg.audio.tts_provider}")
+    print(f"  elevenlabs key    : {'configured' if __import__('os').environ.get('ELEVENLABS_API_KEY') else 'not set (Settings se paste karo)'}")
+    print(f"  piper voice       : {cfg.audio.piper_voice_path or '(not set — scripts/download_piper_voice.bat)'}")
     print(f"  db_path           : {cfg.db_path}")
     for label, ok in checks.items():
         print(f"  {'OK ' if ok else 'MISSING'} {label} ({'installed' if ok else 'optional extra not installed'})")
@@ -302,6 +329,10 @@ def build_parser() -> argparse.ArgumentParser:
     cap.add_argument("--seconds", type=float, default=10.0)
     cap.add_argument("--frames", type=int, default=200)
     cap.set_defaults(func=cmd_capture)
+
+    ap = sub.add_parser("ai-providers", help="list AI presets + test key recognition")
+    ap.add_argument("--sample-key", default=None, help="demo: is key prefix ko recognize karke dikhao")
+    ap.set_defaults(func=cmd_ai_providers)
 
     doc = sub.add_parser("doctor", help="environment checks")
     doc.set_defaults(func=cmd_doctor)

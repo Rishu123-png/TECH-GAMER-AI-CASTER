@@ -192,6 +192,48 @@
       <p class="note">Asli recording ke liye CLI: <span class="mono">calibrate --file match.mp4 --out config/local.toml</span></p>
     </div>
     <div class="card">
+      <h2>🤖 AI Provider Settings — koi bhi key paste karo</h2>
+      <label class="note">AI Provider</label>
+      <select id="aiProvider" style="width:100%;background:#0a1222;border:1px solid var(--line);color:var(--txt);border-radius:9px;padding:8px 10px;margin:4px 0 8px">
+        <option value="template">Template Brain (offline, no key)</option>
+        <option value="groq">Groq</option>
+        <option value="openai">OpenAI</option>
+        <option value="openrouter">OpenRouter</option>
+        <option value="gemini">Google Gemini</option>
+        <option value="anthropic">Anthropic Claude</option>
+        <option value="ollama">Ollama (local, no key)</option>
+        <option value="custom">Custom OpenAI-compatible</option>
+      </select>
+      <label class="note">Model</label>
+      <input type="text" id="aiModel" placeholder="preset default model">
+      <label class="note">Base URL (custom/Ollama ke liye; khali = preset default)</label>
+      <input type="text" id="aiBase" placeholder="https://api.example.com/v1">
+      <label class="note">API Key — paste karo, app khud provider recognize karke secure save karega (key kabhi dikhayi/log nahi hoti)</label>
+      <input type="password" id="aiKey" placeholder="sk-… / gsk_… / AIza… — koi bhi AI key" autocomplete="off">
+      <div class="btncol" style="grid-template-columns:1fr 1fr;display:grid">
+        <button id="btnAiKey">🔑 Paste, Recognize &amp; Save Key</button>
+        <button id="btnAiApply">Apply Provider</button>
+        <button id="btnAiTest">Test Connection</button>
+        <button id="btnAiTemplate">Template (Offline) Use Karo</button>
+      </div>
+      <div class="note" id="aiStatus" style="margin-top:8px;white-space:pre-wrap">loading AI status…</div>
+      <hr style="border-color:var(--line)">
+      <label class="note">🎙 Voice Provider (real voice ke liye)</label>
+      <select id="ttsProvider" style="width:100%;background:#0a1222;border:1px solid var(--line);color:var(--txt);border-radius:9px;padding:8px 10px;margin:4px 0 8px">
+        <option value="null">Simulated (no sound)</option>
+        <option value="windows">Windows SAPI (offline)</option>
+        <option value="edge">Microsoft Edge Neural (real)</option>
+        <option value="elevenlabs">ElevenLabs (most realistic)</option>
+        <option value="piper">Piper Offline Neural</option>
+      </select>
+      <input type="password" id="elKey" placeholder="ElevenLabs API key (optional)" autocomplete="off">
+      <div class="btncol" style="grid-template-columns:1fr 1fr;display:grid">
+        <button id="btnTtsApply">Apply Voice Provider</button>
+        <button id="btnElKey">Save ElevenLabs Key</button>
+      </div>
+      <p class="note">Keys tumhare is device ke secure store mein rehti hain (config/SQLite/git mein kabhi nahi). Status mein sirf masked form dikhta hai.</p>
+    </div>
+    <div class="card">
       <h2>📡 OBS Routing Checklist <span class="mut" id="obsScore"></span></h2>
       <div id="obsSteps"><div class="note">Loading… OBS connect karke Refresh dabao.</div></div>
       <button id="btnObsCheck" style="margin-top:8px">Refresh OBS Checklist</button>
@@ -291,6 +333,11 @@ async function refresh(){
   // browser voice: sirf nayi lines bolo (pehli load par backlog chup rahe)
   if(s.audio.emergency_muted){ try{ if('speechSynthesis' in window) speechSynthesis.cancel(); }catch(e){} }
   $('voiceNote').innerHTML = s.audio.voice_hint ? `<span class="warn">🔊 ${s.audio.voice_hint}</span>` : '';
+  if(s.ai){
+    if(document.activeElement!==$('ttsProvider')) $('ttsProvider').value = s.audio.tts_provider || 'null';
+    const aiNow = `Brain: ${s.ai.active_provider} · Provider: ${s.ai.label}\nModel: ${s.ai.model||'-'} · Key: ${s.ai.key? s.ai.key.masked+' ('+s.ai.key.source+')' : 'n/a'} · ElevenLabs key: ${(s.ai.elevenlabs_key&&s.ai.elevenlabs_key.masked)||'(not set)'}`;
+    if(!window._aiTouched) $('aiStatus').textContent = aiNow;
+  }
   const cap = s.capture||{};
   $('capStats').textContent = cap.running ? `(${cap.source} · ${cap.fps} fps · ${cap.frames_processed} processed)` : '(worker idle)';
   s.recent_commentary.forEach(l=>{
@@ -373,6 +420,38 @@ $('btnObsCheck').onclick=async()=>{
   }
 };
 setInterval(refreshPreview, 1500);
+
+// ---- AI provider settings -----------------------------------------------
+$('btnAiKey').onclick=async()=>{
+  const key=$('aiKey').value.trim();
+  if(!key){ $('aiStatus').textContent='Pehle key paste karo.'; return; }
+  const r=await post('/api/ai/key',{key, provider_id: $('aiProvider').value==='custom' ? null : null});
+  $('aiKey').value='';
+  if(r && r.key_recognition){
+    $('aiStatus').textContent=`✔ Key saved securely\nRecognized: ${r.key_recognition.provider_id} (${r.key_recognition.note})\nMasked: ${r.key_recognition.masked}\nActive brain: ${r.llm_provider} / ${r.ai?r.ai.model:''}`;
+    if(r.ai) { $('aiProvider').value=r.ai.provider_id; $('aiModel').value=r.ai.model||''; $('aiBase').value=r.ai.base_url||''; }
+  } else { $('aiStatus').textContent='Key save failed — server log dekho.'; }
+  refresh();
+};
+$('btnAiApply').onclick=async()=>{
+  const r=await post('/api/ai/provider',{provider_id:$('aiProvider').value, model:$('aiModel').value||null, base_url:$('aiBase').value||''});
+  $('aiStatus').textContent = (r&&r.ai_error) ? ('Error: '+r.ai_error) : `Provider applied: ${$('aiProvider').value} · brain abhi: ${r?r.llm_provider:''}`;
+  refresh();
+};
+$('btnAiTest').onclick=async()=>{
+  window._aiTouched = true; setTimeout(()=>{ window._aiTouched=false; }, 12000);
+  $('aiStatus').textContent='Testing connection…';
+  const r=await post('/api/ai/test',{});
+  $('aiStatus').textContent = (r&&r.test&&r.test.ok) ? ('✔ '+r.test.detail) : ('✘ '+((r&&r.test&&r.test.detail)||'test failed'));
+};
+$('btnAiTemplate').onclick=async()=>{ $('aiProvider').value='template'; await post('/api/ai/provider',{provider_id:'template'}); $('aiStatus').textContent='Template brain active (offline, bina key).'; refresh(); };
+$('btnTtsApply').onclick=async()=>{ await post('/api/tts/provider',{provider:$('ttsProvider').value}); refresh(); };
+$('btnElKey').onclick=async()=>{
+  const k=$('elKey').value.trim(); if(!k) return;
+  const r=await post('/api/elevenlabs/key',{key:k}); $('elKey').value='';
+  $('aiStatus').textContent = r ? `ElevenLabs key saved (${r.elevenlabs_masked||'•••'})` : 'ElevenLabs key save failed.';
+  refresh();
+};
 
 refresh(); setInterval(refresh, 1200);
 </script>

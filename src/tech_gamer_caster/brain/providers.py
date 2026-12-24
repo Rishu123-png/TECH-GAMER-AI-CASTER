@@ -108,11 +108,27 @@ class TemplateBrainProvider(LLMProvider):
                 "Haan, lekin ek elimination ka matlab position bhi expose hoti hai. Agla move soch samajh ke lena padega.",
             ]) if (profile_b and profile_b.humour >= 3) else "Positioning ab aur bhi important ho gayi hai."
         elif et == EventType.MULTIPLE_ENGAGEMENTS:
-            a_text = "Ek saath kai jagah fights chal rahi hain! Multiple engagements ke beech kaun survive karta hai, yahi dekhna hai."
-            b_text = "Aisi situation mein greedy fight lena sabse badi galti hoti hai. Third-party se bachna hoga."
+            a_text = self._pick(str(et), [
+                "Ek saath kai jagah fights chal rahi hain! Multiple engagements ke beech kaun survive karta hai, yahi dekhna hai.",
+                "Chaaron taraf fight chal rahi hai — screen par ek ke baad ek engagement! Kaun is chaos se nikalta hai?",
+                "Back-to-back engagements ho rahe hain! Isi liye kehte hain, aisi situation mein patience hi sabse bada weapon hai.",
+            ])
+            b_text = self._pick("multi_b", [
+                "Aisi situation mein greedy fight lena sabse badi galti hoti hai. Third-party se bachna hoga.",
+                "Bilkul, aur jo team pehle se achhi position par hai, usi ko yahan advantage milega.",
+                "Haan bhai, yahi woh moment hai jahan ek galat peek poora match khatam kar sakta hai.",
+            ])
         elif et == EventType.SAFE_ZONE_CHANGE:
-            a_text = "Zone change ho raha hai! Ab teams ko rotation decide karna hoga — galat direction matlab mushkil."
-            b_text = "Early rotation lene wali team ko aksar endgame mein advantage milta hai."
+            a_text = self._pick(str(et), [
+                "Zone change ho raha hai! Ab teams ko rotation decide karna hoga — galat direction matlab mushkil.",
+                "Naya zone set ho raha hai! Ab har team ka next move hi match ka rukh tay karega.",
+                "Zone shift aa gaya hai — teams ko abhi se apni jagah pakki karni hogi, warna endgame mein jagah nahi milegi.",
+            ])
+            b_text = self._pick("zone_b", [
+                "Early rotation lene wali team ko aksar endgame mein advantage milta hai.",
+                "Aur jo late rotate karegi, usko zone ke edge par ladna padega — mushkil hoga.",
+                "Bilkul, zone rotation phase mein hi asli tournament jeeta jata hai aksar.",
+            ])
         elif et == EventType.PLAYER_COUNT_CHANGE:
             a_text = f"Live count update: ab {count} players bache hain. Match aur tight hota ja raha hai!" if count else \
                 "Player count update ho gaya hai — match aur tight hota ja raha hai!"
@@ -188,9 +204,14 @@ class GroqProvider(LLMProvider):
 
     def __init__(self, api_key: str | None, model: str = "llama-3.3-70b-versatile",
                  timeout_sec: float = 8.0, max_retries: int = 1, fallback: LLMProvider | None = None,
-                 transport=None):
+                 transport=None, base_url: str | None = None, provider_name: str | None = None):
         self.api_key = api_key
         self.model = model
+        # OpenAI-compatible endpoint root (no trailing /chat/completions).
+        # Groq default; presets override for OpenAI/OpenRouter/Gemini/…
+        self.base_url = (base_url or "https://api.groq.com/openai/v1").rstrip("/")
+        if provider_name:
+            self.name = provider_name
         self.timeout_sec = timeout_sec
         self.max_retries = max(0, max_retries)
         self.fallback = fallback or TemplateBrainProvider()
@@ -239,7 +260,7 @@ class GroqProvider(LLMProvider):
             body = self.transport(payload, self.timeout_sec)
         else:
             req = urllib.request.Request(
-                self.API_URL, data=json.dumps(payload).encode("utf-8"),
+                f"{self.base_url}/chat/completions", data=json.dumps(payload).encode("utf-8"),
                 headers={"Content-Type": "application/json",
                          "Authorization": f"Bearer {self.api_key}"}, method="POST")
             with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
@@ -273,3 +294,8 @@ class GroqProvider(LLMProvider):
         # prompt + the generic-template fallback on empty output, and log.
         # (Documented limitation — see docs/ROADMAP_AND_CHECKLIST.md.)
         return text
+
+
+# Any OpenAI-compatible endpoint (OpenAI/OpenRouter/Gemini/Anthropic/Ollama/
+# custom) is served by this same client — presets only change base_url+model.
+OpenAICompatibleProvider = GroqProvider

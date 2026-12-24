@@ -64,6 +64,7 @@ if PySide6 is not None:  # page modules need Qt; launcher checks before importin
     from .widgets import _card  # noqa: F401  (shared card factory)
     from .dashboard_page import DashboardPage  # noqa: F401
     from .input_page import InputPage  # noqa: F401
+    from .ai_engine_page import AIEnginePage  # noqa: F401
 
 class MatchControlPage(QWidget):
     def __init__(self, engine: CasterEngine):
@@ -111,7 +112,9 @@ class CommentatorsPage(QWidget):
             lay.addWidget(role_note)
             widgets = {}
             name = QLineEdit(profile.display_name); lay.addWidget(name); widgets["name"] = name
-            voice = QLineEdit(profile.voice_id); lay.addWidget(voice); widgets["voice"] = voice
+            voice = QLineEdit(profile.voice_id)
+            voice.setPlaceholderText("Edge: hi-IN-MadhuNeural · ElevenLabs: 21m00Tcm4TlvDq8ikWAM (Rachel) / pNInz6obpgDQGcFmaJgB (Adam)")
+            lay.addWidget(voice); widgets["voice"] = voice
             for label, key, lo, hi, val in [
                 ("Volume", "volume", 0, 100, int(profile.volume * 100)),
                 ("Speed", "speed", 50, 180, int(profile.speed * 100)),
@@ -187,10 +190,19 @@ class AudioStudioPage(QWidget):
         lay.addWidget(QLabel("Master volume"))
         self.vol_m = QSlider(Qt.Horizontal); self.vol_m.setRange(0, 100)
         self.vol_m.setValue(int(engine.config.audio.master_volume * 100)); lay.addWidget(self.vol_m)
-        self.tts_combo = QComboBox(); self.tts_combo.addItems(["null", "windows", "edge"])
+        self.tts_combo = QComboBox(); self.tts_combo.addItems(["null", "windows", "edge", "elevenlabs", "piper"])
         self.tts_combo.setCurrentText(engine.config.audio.tts_provider)
-        lay.addWidget(QLabel("TTS provider (null = simulated, windows = offline SAPI, edge = neural voices)"))
+        lay.addWidget(QLabel("Voice provider — null=simulated (no sound) · windows=offline SAPI · "
+                             "edge=Microsoft neural · elevenlabs=sabse realistic (key chahiye, AI Engine page) · "
+                             "piper=offline neural (voice file chahiye)"))
         lay.addWidget(self.tts_combo)
+        lay.addWidget(QLabel("Piper voice model (.onnx path) — scripts\\download_piper_voice.bat se milega"))
+        self.piper_voice = QLineEdit(engine.config.audio.piper_voice_path)
+        self.piper_voice.setPlaceholderText(r"C:\path\to\voice.onnx")
+        lay.addWidget(self.piper_voice)
+        self.el_model = QLineEdit(engine.config.audio.elevenlabs_model)
+        lay.addWidget(QLabel("ElevenLabs model"))
+        lay.addWidget(self.el_model)
         b = QPushButton("Apply Audio Settings")
         b.clicked.connect(self._apply); lay.addWidget(b)
         self.status_label = QLabel("queue: —")
@@ -201,9 +213,11 @@ class AudioStudioPage(QWidget):
         self.engine.set_caster("A", volume=self.vol_a.value() / 100)
         self.engine.set_caster("B", volume=self.vol_b.value() / 100)
         self.engine.set_master_volume(self.vol_m.value() / 100)
-        name = self.tts_combo.currentText()
-        self.engine.config.audio.tts_provider = name
-        self.engine.mixer.tts = build_tts_provider(name)
+        audio = self.engine.config.audio
+        audio.piper_voice_path = self.piper_voice.text().strip()
+        audio.elevenlabs_model = self.el_model.text().strip() or audio.elevenlabs_model
+        self.engine.set_tts_provider(self.tts_combo.currentText())
+        self.refresh()
 
     def refresh(self):
         st = self.engine.mixer.status()
@@ -211,40 +225,6 @@ class AudioStudioPage(QWidget):
             f"provider={st['tts_provider']} simulated={st['tts_simulated']} queue={st['queue_depth']} "
             f"speaking={st['speaking']} emergency_muted={st['emergency_muted']} spoken={st['spoken_count']}\n"
             f"{st.get('voice_hint', '')}")
-
-
-class AIEnginePage(QWidget):
-    def __init__(self, engine: CasterEngine):
-        super().__init__()
-        self.engine = engine
-        p = engine.config.providers
-        root = QVBoxLayout(self)
-        frame, lay = _card("AI Engine — LLM & Vision Configuration")
-        form = QFormLayout()
-        self.provider = QComboBox(); self.provider.addItems(["template", "groq"]); self.provider.setCurrentText(p.llm_provider)
-        self.model = QLineEdit(p.llm_model)
-        self.timeout = QSpinBox(); self.timeout.setRange(2, 60); self.timeout.setSuffix(" s"); self.timeout.setValue(int(p.llm_timeout_sec))
-        self.threshold = QSlider(Qt.Horizontal); self.threshold.setRange(50, 95)
-        self.threshold.setValue(int(engine.config.vision.confidence_threshold * 100))
-        form.addRow("LLM provider (template=offline, groq=cloud)", self.provider)
-        form.addRow("Model", self.model); form.addRow("Request timeout", self.timeout)
-        form.addRow("Event confidence threshold (%)", self.threshold)
-        lay.addLayout(form)
-        self.key_label = QLabel("GROQ_API_KEY: " + ("configured (env)" if engine.config.groq_api_key else "not set — template brain stays active"))
-        lay.addWidget(self.key_label)
-        lay.addWidget(QLabel("Secrets come from environment variables only and are never saved to config/SQLite/logs. "
-                             "Groq failures automatically fall back to the template brain for that event."))
-        b = QPushButton("Apply AI Settings")
-        b.clicked.connect(self._apply); lay.addWidget(b)
-        root.addWidget(frame)
-
-    def _apply(self):
-        p = self.engine.config.providers
-        p.llm_provider, p.llm_model = self.provider.currentText(), self.model.text().strip() or p.llm_model
-        p.llm_timeout_sec = float(self.timeout.value())
-        self.engine.config.vision.confidence_threshold = self.threshold.value() / 100
-        self.engine.validator.v = self.engine.config.vision
-        self.engine.rebuild_provider()
 
 
 class OBSPage(QWidget):

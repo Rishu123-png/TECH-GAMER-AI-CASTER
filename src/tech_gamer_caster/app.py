@@ -42,6 +42,7 @@ class CasterEngine:
         self.mixer = AudioMixer(build_tts_provider(self.config.audio.tts_provider),
                                 self.config.audio, self.config.casters,
                                 on_spoken=self._on_spoken_line)
+        self.rebuild_tts()  # apply piper/elevenlabs params resolved from settings/secrets
         self.obs = OBSClient(self.config.providers.obs_host,
                              self.config.providers.obs_port,
                              self.config.obs_password)
@@ -67,15 +68,165 @@ class CasterEngine:
 
     # -- providers -------------------------------------------------------------
     def _build_provider(self):
+        from .brain.presets import PRESETS
         p = self.config.providers
-        if (p.llm_provider or "").lower() == "groq":
-            return GroqProvider(self.config.groq_api_key, model=p.llm_model,
-                                timeout_sec=p.llm_timeout_sec, max_retries=p.llm_max_retries,
-                                fallback=self.template_brain)
-        return self.template_brain
+        pid = (p.llm_provider or "template").lower()
+        if pid == "template" or pid not in PRESETS:
+            return self.template_brain
+        preset = PRESETS[pid]
+        key = self.config.api_key_for(pid)
+        if preset.requires_key and not key:
+            log.warning("%s selected but no API key configured (Settings/env); template brain active",
+                        preset.label)
+            return self.template_brain
+        return GroqProvider(
+            key or "ollama", model=p.llm_model or preset.default_model,
+            timeout_sec=p.llm_timeout_sec, max_retries=p.llm_max_retries,
+            fallback=self.template_brain,
+            base_url=p.llm_base_url or preset.base_url, provider_name=pid)
 
     def rebuild_provider(self) -> None:
         self.orchestrator.provider = self._build_provider()
+
+    # -- AI provider + pasted keys (Settings) ----------------------------------
+    def set_ai_provider(self, provider_id: str, model: str | None = None,
+                        base_url: str | None = None) -> dict:
+        """Switch LLM provider/model/endpoint live (Settings UI). Non-secret."""
+        from .brain.presets import PRESETS
+        pid = (provider_id or "template").lower()
+        if pid != "template" and pid not in PRESETS:
+            return {**self.snapshot(), "ai_error": f"unknown provider {provider_id!r}"}
+        p = self.config.providers
+        p.llm_provider = pid
+        preset = PRESETS.get(pid)
+        if model is not None:
+            p.llm_model = model
+        elif preset and preset.default_model:
+            p.llm_model = preset.default_model
+        p.llm_base_url = (base_url or "").strip()
+        self.rebuild_provider()
+        try:
+            self.db.set_provider_setting("llm_provider", pid)
+            self.db.set_provider_setting("llm_model", p.llm_model)
+            self.db.set_provider_setting("llm_base_url", p.llm_base_url)
+        except Exception:
+            pass
+        log.info("AI provider set: %s model=%s base=%s", pid, p.llm_model,
+                 p.llm_base_url or (preset.base_url if preset else ""))
+        return {**self.snapshot(), "ai_error": None}
+
+    def paste_and_recognize_key(self, key: str, provider_id: str | None = None) -> dict:
+        """User pastes a key in Settings → auto-detect provider → secure-save.
+
+        Recognition only fills sensible defaults; a manually chosen provider
+        always wins over detection. Full key is never returned/logged.
+        """
+        from .brain.presets import PRESETS, detect_provider_from_key
+        from .secrets_store import set_key as store_set_key
+        detection = detect_provider_from_key(key)
+        pid = (provider_id or detection["provider_id"]).lower()
+        if pid not in PRESETS:
+            pid = "custom"
+        masked = store_set_key(pid, key)
+        preset = PRESETS[pid]
+        result = {**self.set_ai_provider(
+            pid,
+            model=self.config.providers.llm_model if self.config.providers.llm_provider == pid
+            else preset.default_model,
+            base_url=self.config.providers.llm_base_url if self.config.providers.llm_provider == pid else ""),
+            "ai_error": None}
+        result["key_recognition"] = {**detection, "provider_id": pid, "masked": masked,
+                                    "saved_to": "secure-store (env/keyring/settings-file)"}
+        return result
+
+    def ai_status(self) -> dict:
+        from .brain.presets import PRESETS
+        from .secrets_store import key_status
+        p = self.config.providers
+        pid = (p.llm_provider or "template").lower()
+        preset = PRESETS.get(pid)
+        return {
+            "provider_id": pid,
+            "label": preset.label if preset else pid,
+            "model": p.llm_model,
+            "base_url": p.llm_base_url or (preset.base_url if preset else ""),
+            "active_provider": self.orchestrator.provider.name,
+            "key": key_status(pid) if pid != "template" else {"configured": False, "masked": "(no key needed)"},
+            "elevenlabs_key": key_status("elevenlabs") if "elevenlabs" in PRESETS else self._elevenlabs_status(),
+            "presets": {k: {"label": v.label, "base_url": v.base_url, "default_model": v.default_model,
+                            "requires_key": v.requires_key, "models": list(v.suggested_models)}
+                        for k, v in PRESETS.items()},
+        }
+
+    def _elevenlabs_status(self) -> dict:
+        # ElevenLabs is a TTS provider (not an LLM preset): env or secrets file.
+        import os as _os
+        from .brain.presets import mask_key
+        from .secrets_store import _read_file_store
+        if _os.environ.get("ELEVENLABS_API_KEY"):
+            key, source = _os.environ["ELEVENLABS_API_KEY"], "env:ELEVENLABS_API_KEY"
+        else:
+            key, source = _read_file_store().get("elevenlabs"), "settings-file"
+            if not key:
+                source = "none"
+        return {"provider_id": "elevenlabs", "configured": bool(key), "source": source,
+                "masked": mask_key(key) if key else "(not set)"}
+
+    def save_elevenlabs_key(self, key: str) -> dict:
+        from .secrets_store import _read_file_store, _write_file_store
+        from .brain.presets import mask_key
+        data = _read_file_store()
+        data["elevenlabs"] = (key or "").strip()
+        _write_file_store(data)
+        self.rebuild_tts()
+        return {**self.snapshot(), "ai_error": None, "elevenlabs_masked": mask_key(key)}
+
+    def _resolve_elevenlabs_key(self) -> str | None:
+        import os as _os
+        from .secrets_store import _read_file_store
+        return _os.environ.get("ELEVENLABS_API_KEY") or _read_file_store().get("elevenlabs")
+
+    def test_ai_connection(self) -> dict:
+        """Lightweight live check: GET {base}/models with the resolved key."""
+        import json as _json
+        import urllib.request as _url
+        from .brain.presets import PRESETS
+        p = self.config.providers
+        pid = (p.llm_provider or "template").lower()
+        if pid == "template" or pid not in PRESETS:
+            return {"ok": True, "detail": "template brain (offline, no connection needed)"}
+        preset = PRESETS[pid]
+        base = (p.llm_base_url or preset.base_url).rstrip("/")
+        key = self.config.api_key_for(pid)
+        if preset.requires_key and not key:
+            return {"ok": False, "detail": f"no key configured for {preset.label} — paste it in Settings"}
+        req = _url.Request(f"{base}/models", headers={
+            "Authorization": f"Bearer {key or 'ollama'}", "Accept": "application/json"})
+        try:
+            with _url.urlopen(req, timeout=8) as resp:
+                body = _json.loads(resp.read().decode("utf-8") or "{}")
+            count = len(body.get("data") or body.get("models") or [])
+            return {"ok": True, "detail": f"connected to {base} ({count} models listed)"}
+        except Exception as exc:
+            return {"ok": False, "detail": f"{preset.label} unreachable: {type(exc).__name__} (check key/base URL/network)"}
+
+    # -- TTS provider switching -----------------------------------------------------
+    def set_tts_provider(self, name: str) -> dict:
+        with self._lock:
+            self.config.audio.tts_provider = (name or "null").lower()
+            self.rebuild_tts()
+            try:
+                self.db.set_provider_setting("tts_provider", self.config.audio.tts_provider)
+            except Exception:
+                pass
+            return self.snapshot()
+
+    def rebuild_tts(self) -> None:
+        from .audio.tts import build_tts_provider
+        a = self.config.audio
+        self.mixer.tts = build_tts_provider(
+            a.tts_provider, voice_path=a.piper_voice_path, piper_bin=a.piper_bin,
+            elevenlabs_model=a.elevenlabs_model, elevenlabs_key=self._resolve_elevenlabs_key())
 
     # -- HUD ROI calibration -------------------------------------------------
     def recalibrate(self, rois: dict | None = None, threshold: float | None = None) -> dict:
@@ -392,6 +543,7 @@ class CasterEngine:
             "obs": self.obs.status(),
             "llm_provider": self.orchestrator.provider.name,
             "groq_key_configured": bool(self.config.groq_api_key),
+            "ai": self.ai_status(),
             "casters": casters,
             "audio": self.mixer.status(),
             "memory": self.memory.stats(),

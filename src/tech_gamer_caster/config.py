@@ -37,10 +37,19 @@ class AppConfig:
     db_path: str = "data/tech_gamer_caster.db"
     sample_interval_sec: float = 0.5
 
-    # --- secrets: runtime only, never persisted -------------------------
+    # --- secrets: env / secure store only, never in TOML ------------------
+    def api_key_for(self, provider_id: str) -> str | None:
+        """Resolve a pasted/env key for any provider (env > keyring > settings file)."""
+        try:
+            from .secrets_store import get_key
+            key, _source = get_key(provider_id)
+            return key
+        except Exception:
+            return os.environ.get("GROQ_API_KEY") or None
+
     @property
     def groq_api_key(self) -> str | None:
-        return os.environ.get("GROQ_API_KEY") or None
+        return self.api_key_for("groq")
 
     @property
     def obs_password(self) -> str | None:
@@ -95,3 +104,63 @@ class AppConfig:
                 for key, val in (vals or {}).items():
                     if hasattr(self.casters[cid], key):
                         setattr(self.casters[cid], key, val)
+
+    def save_local(self, path: str | Path = "config/local.toml") -> Path:
+        """Persist NON-SECRET settings to a local TOML (Settings → Save).
+
+        Writes providers/commentary/vision(+ROIs)/audio/casters/input only.
+        API keys can never appear here — they live in secrets_store/env.
+        """
+        p = Path(path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        c, v, a, pr = self.commentary, self.vision, self.audio, self.providers
+        lines = [
+            "# TECH GAMER AI CASTER — local settings (auto-saved from app Settings).",
+            "# API keys yahan NAHI aati — wo env var / secure store mein rehti hain.",
+            "", "[app]",
+            f'input_mode = "{self.input_mode}"',
+            f'replay_path = "{self.replay_path}"',
+            f'db_path = "{self.db_path}"',
+            f"sample_interval_sec = {self.sample_interval_sec}",
+            "", "[commentary]",
+            f'language = "{c.language}"', f'style = "{c.style}"',
+            f'dialogue_length = "{c.dialogue_length}"',
+            f"cooldown_sec = {c.cooldown_sec}", f"silence_tolerance_sec = {c.silence_tolerance_sec}",
+            f"repetition_guard = {str(c.repetition_guard).lower()}",
+            f"max_queue = {c.max_queue}",
+            f"unverified_announcements = {str(c.unverified_announcements).lower()}",
+            "", "[vision]",
+            f"confidence_threshold = {v.confidence_threshold}",
+            f"kill_elimination_threshold = {v.kill_elimination_threshold}",
+            f"killfeed_diff_threshold = {v.killfeed_diff_threshold}",
+            f"event_cooldown_sec = {v.event_cooldown_sec}",
+            "[vision.rois]",
+        ]
+        for name, roi in v.rois.items():
+            lines.append(f"{name} = [{roi[0]}, {roi[1]}, {roi[2]}, {roi[3]}]")
+        lines += [
+            "", "[audio]",
+            f"master_volume = {a.master_volume}",
+            f'tts_provider = "{a.tts_provider}"',
+            f'piper_voice_path = "{a.piper_voice_path}"',
+            f'piper_bin = "{a.piper_bin}"',
+            f'elevenlabs_model = "{a.elevenlabs_model}"',
+            "", "[providers]",
+            f'llm_provider = "{pr.llm_provider}"',
+            f'llm_model = "{pr.llm_model}"',
+            f'llm_base_url = "{pr.llm_base_url}"',
+            f"llm_timeout_sec = {pr.llm_timeout_sec}",
+            f"llm_max_retries = {pr.llm_max_retries}",
+            f'obs_host = "{pr.obs_host}"',
+            f"obs_port = {pr.obs_port}",
+        ]
+        for cid, prof in self.casters.items():
+            lines += ["", f"[casters.{cid}]",
+                      f'display_name = "{prof.display_name}"', f'voice_id = "{prof.voice_id}"',
+                      f"speed = {prof.speed}", f"pitch = {prof.pitch}", f"volume = {prof.volume}",
+                      f"energy = {prof.energy}", f"humour = {prof.humour}",
+                      f"haryanvi_intensity = {prof.haryanvi_intensity}",
+                      f"enabled = {str(prof.enabled).lower()}", f"muted = {str(prof.muted).lower()}"]
+        p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        log.info("settings saved to %s (no secrets included)", p)
+        return p

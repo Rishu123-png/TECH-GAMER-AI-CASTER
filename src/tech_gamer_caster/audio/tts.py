@@ -14,6 +14,8 @@ No provider is hardcoded into the engine — swap via Audio Settings.
 from __future__ import annotations
 
 import asyncio
+import importlib.util
+import json
 import subprocess
 import sys
 import time
@@ -159,6 +161,14 @@ def tts_diagnostics(provider_name: str) -> dict:
         hint = ("Edge voices mp3 banati hain lekin playback backend missing hai. "
                 "Install: pip install -e \".[audio]\" (sounddevice+soundfile).")
         simulated = False
+    elif name == "elevenlabs":
+        hint = ("ElevenLabs realistic cloud voice — Settings mein ElevenLabs key paste karo "
+                "(voice_id har caster par set karo). Key bina ye simulated chalega.")
+        simulated = False  # becomes real the moment a key is configured; speak() warns otherwise
+    elif name == "piper":
+        hint = ("Piper offline neural voice — voice .onnx file chahiye (scripts/download_piper_voice.bat). "
+                "File bina ye simulated chalega.")
+        simulated = False
     else:
         hint = "Real voice output active hai — test button par awaaz aani chahiye."
         simulated = False
@@ -170,6 +180,140 @@ def _ps_quote(text: str) -> str:
     return "'" + text.replace("'", "''") + "'"
 
 
-def build_tts_provider(name: str) -> TTSProvider:
-    return {"null": NullTTS(), "windows": WindowsSAPITTS(), "edge": EdgeTTSProvider()}.get(
-        (name or "null").lower(), NullTTS())
+class ElevenLabsProvider(TTSProvider):
+    """ElevenLabs realistic cloud voices (Hindi+English multilingual model).
+
+    Key comes from the secure store / ELEVENLABS_API_KEY env (Settings UI),
+    never from config files. voice_id is per-caster (Commentators page) —
+    e.g. Rachel `21m00Tcm4TlvDq8ikWAM`, Adam `pNInz6obpgDQGcFmaJgB`,
+    Bella `EXAVITQu4vr4xnSDxMaL`. Without a key it simulates + warns once.
+    """
+    name = "elevenlabs"
+    API_ROOT = "https://api.elevenlabs.io/v1"
+
+    def __init__(self, api_key: str | None = None, model: str = "eleven_multilingual_v2",
+                 out_dir: str = "data/tts", http_post=None):
+        self.api_key = api_key
+        self.model = model or "eleven_multilingual_v2"
+        self.out_dir = Path(out_dir)
+        self.http_post = http_post  # injectable for offline tests: (url, headers, payload)->bytes
+        self._warned_no_key = False
+
+    def _post(self, url: str, headers: dict, payload: dict) -> bytes:
+        if self.http_post is not None:
+            return self.http_post(url, headers, payload)
+        import urllib.request
+        req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"),
+                                     headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return resp.read()
+
+    def speak(self, text: str, profile: CasterProfile, master_volume: float) -> bool:
+        if not self.api_key:
+            if not self._warned_no_key:
+                log.warning("ElevenLabs provider selected but no API key configured "
+                            "(Settings → ElevenLabs key paste karo); simulating speech")
+                self._warned_no_key = True
+            return NullTTS().speak(text, profile, master_volume)
+        voice = (profile.voice_id or "").strip()
+        if not voice or voice.startswith("hi-IN-"):
+            # Edge voice names don't exist on ElevenLabs — fall back to a known default
+            voice = "21m00Tcm4TlvDq8ikWAM"  # Rachel (warm female, multilingual model)
+            log.info("ElevenLabs: no valid voice_id for caster %s, using default Rachel", profile.caster_id)
+        url = f"{self.API_ROOT}/text-to-speech/{voice}"
+        payload = {
+            "text": text,
+            "model_id": self.model,
+            "voice_settings": {
+                "stability": 0.5, "similarity_boost": 0.75,
+                "speed": max(0.7, min(1.2, float(profile.speed or 1.0))),
+            },
+        }
+        headers = {"xi-api-key": self.api_key, "Content-Type": "application/json",
+                   "Accept": "audio/mpeg"}
+        try:
+            audio = self._post(url, headers, payload)
+        except Exception as exc:
+            log.warning("ElevenLabs TTS failed (%s) — check key/quota/voice_id", type(exc).__name__)
+            return NullTTS().speak(text, profile, master_volume)
+        if not audio:
+            log.warning("ElevenLabs returned empty audio; simulating")
+            return NullTTS().speak(text, profile, master_volume)
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+        out = self.out_dir / f"el_{profile.caster_id}_{int(time.time()*1000)}.mp3"
+        out.write_bytes(audio)
+        if play_audio_file(out, profile.volume * master_volume):
+            return True
+        log.warning("ElevenLabs audio saved (%s) but playback backend missing — "
+                    "pip install -e \".[audio]\"", out)
+        return False
+
+
+class PiperTTSProvider(TTSProvider):
+    """Piper offline neural TTS — realistic voice, no internet, no key.
+
+    Needs: piper binary or `piper-tts` pip package + a voice .onnx model
+    (scripts/download_piper_voice.bat gets both). Generates wav then plays
+    through the shared playback chain. Missing voice → simulated + hint.
+    """
+    name = "piper"
+
+    def __init__(self, voice_path: str = "", piper_bin: str = "", out_dir: str = "data/tts",
+                 runner=None):
+        self.voice_path = voice_path
+        self.piper_bin = piper_bin
+        self.out_dir = Path(out_dir)
+        self.runner = runner  # injectable: (cmd_list, input_text) -> returncode
+        self._warned = False
+
+    def _command(self, out_wav: Path) -> list[str] | None:
+        if not self.voice_path or not Path(self.voice_path).is_file():
+            return None
+        if self.piper_bin:
+            return [self.piper_bin, "-m", self.voice_path, "-f", str(out_wav)]
+        import shutil
+        found = shutil.which("piper")
+        if found:
+            return [found, "-m", self.voice_path, "-f", str(out_wav)]
+        if importlib.util.find_spec("piper") is not None:
+            return [sys.executable, "-m", "piper", "-m", self.voice_path, "-f", str(out_wav)]
+        return None
+
+    def speak(self, text: str, profile: CasterProfile, master_volume: float) -> bool:
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+        out = self.out_dir / f"piper_{profile.caster_id}_{int(time.time()*1000)}.wav"
+        cmd = self._command(out)
+        if cmd is None:
+            if not self._warned:
+                log.warning("Piper voice not ready (voice_path/piper missing) — "
+                            "run scripts\\download_piper_voice.bat; simulating speech")
+                self._warned = True
+            return NullTTS().speak(text, profile, master_volume)
+        try:
+            if self.runner is not None:
+                rc = self.runner(cmd, text)
+            else:
+                proc = subprocess.run(cmd, input=text, capture_output=True, text=True, timeout=60)
+                rc = proc.returncode
+        except Exception as exc:
+            log.warning("Piper TTS failed: %s", exc)
+            return NullTTS().speak(text, profile, master_volume)
+        if rc != 0 or not out.is_file():
+            log.warning("Piper exited rc=%s without wav output", rc)
+            return NullTTS().speak(text, profile, master_volume)
+        return play_audio_file(out, profile.volume * master_volume)
+
+
+def build_tts_provider(name: str, voice_path: str = "", piper_bin: str = "",
+                       elevenlabs_model: str = "eleven_multilingual_v2",
+                       elevenlabs_key: str | None = None) -> TTSProvider:
+    key = (name or "null").lower()
+    if key == "windows":
+        return WindowsSAPITTS()
+    if key == "edge":
+        return EdgeTTSProvider()
+    if key == "elevenlabs":
+        return ElevenLabsProvider(api_key=elevenlabs_key, model=elevenlabs_model)
+    if key == "piper":
+        return PiperTTSProvider(voice_path=voice_path, piper_bin=piper_bin)
+    return NullTTS()

@@ -65,6 +65,11 @@ sound nahi bajata, sirf log/feed mein line dikhata hai. Dashboard Audio card mei
 `voice_hint` exactly batayega kya karna hai:
 - **Windows desktop:** Audio Studio → TTS provider `windows` (offline SAPI, bina internet awaaz)
   ya `edge` + `pip install -e ".[tts,audio]"` (Edge neural voice + sounddevice playback).
+- **Sabse realistic voice chahiye?** `elevenlabs` provider — AI Engine page se **ElevenLabs key paste karo**
+  (secure store mein save hogi, har caster ki alag `voice_id`), Audio Studio mein provider `elevenlabs`.
+  Bina internet/key ke realistic voice chahiye toh **Piper**: `scripts\download_piper_voice.bat` chalao
+  (Hindi/English neural voice download), Audio Studio mein `.onnx` path set karke provider `piper`.
+  Comparison table: [docs/AI_PROVIDERS_GUIDE.md](docs/AI_PROVIDERS_GUIDE.md).
 - **Web preview:** **Browser Voice ON** rakho — browser ki hi-IN speechSynthesis awaaz degi
   (server TTS simulated hai, isliye awaaz tumhare browser se aayegi; pehla click audio prime karta hai).
 - Test Voice dabane par line feed mein **aur** sunai dena chahiye — dono na ho toh upar wali hint dekho.
@@ -76,7 +81,10 @@ python -m tech_gamer_caster groq-test --dry-run                       # template
 GROQ_API_KEY=... python -m tech_gamer_caster groq-test --models llama-3.3-70b-versatile,llama-3.1-8b-instant --out compare.json
 ```
 OBS routing ke liye: [docs/OBS_ROUTING_RUNBOOK.md](docs/OBS_ROUTING_RUNBOOK.md) ·
-Groq ke liye: [docs/GROQ_GUIDE.md](docs/GROQ_GUIDE.md)
+Groq ke liye: [docs/GROQ_GUIDE.md](docs/GROQ_GUIDE.md) ·
+**Koi bhi AI key paste karna (Groq/OpenAI/OpenRouter/Gemini/Claude/Ollama/Custom):**
+[docs/AI_PROVIDERS_GUIDE.md](docs/AI_PROVIDERS_GUIDE.md) — Settings (desktop AI Engine page ya web
+AI card) mein key paste karo, app provider khud recognize karke secure save karega.
 
 ### 5) Environment check
 ```bash
@@ -157,7 +165,11 @@ PyInstaller spec: `packaging/tech_gamer_caster.spec`.
 ## Secrets & security
 
 - API keys/passwords **source code, TOML, SQLite ya logs mein kabhi nahi**.
-- Runtime secrets sirf environment se: `GROQ_API_KEY`, `OBS_PASSWORD`.
+- Runtime secrets: environment variables (`GROQ_API_KEY`, `OPENAI_API_KEY`, `ELEVENLABS_API_KEY`, `OBS_PASSWORD`…)
+  **ya Settings mein paste ki hui keys** — desktop AI Engine page / web AI card se koi bhi AI key paste karo,
+  app provider recognize karke secure store (`config/secrets.local.json`, gitignored — ya OS keyring
+  `TECH_GAMER_USE_KEYRING=1` ke saath) mein rakhega. Status mein sirf masked form (`gsk_••••1234`) dikhta hai.
+  Details: [docs/AI_PROVIDERS_GUIDE.md](docs/AI_PROVIDERS_GUIDE.md).
   Windows par: System Properties → Environment Variables, ya terminal session mein `setx` (dhyaan: setx ke baad terminal restart).
 - DB ki `provider_settings.set_provider_setting()` secret-like keys ko **write karne se mana** karti hai (test-covered).
 - Saare logs ek redacting filter se guzarte hain (`gsk_…`, `password=…`, `Bearer …` mask hote hain).

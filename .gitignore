@@ -16,6 +16,11 @@ build/
 .mypy_cache/
 Unselected files/
 # NEVER commit secrets or captured gameplay
+config/secrets.local.json
+config/secrets.local.tmp
+*.onnx
+voices/
+tools/piper/
 *.mp4
 *.mkv
 captures/

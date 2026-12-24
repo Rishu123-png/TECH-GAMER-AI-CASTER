@@ -146,14 +146,21 @@ class VisionSettings:
 class AudioSettings:
     master_volume: float = 0.9
     emergency_muted: bool = False
-    tts_provider: str = "null"         # null (simulated) | windows | edge
+    # null (simulated) | windows (offline SAPI) | edge (neural, needs .[tts,audio])
+    # | elevenlabs (realistic cloud, needs key) | piper (offline neural, local voice file)
+    tts_provider: str = "null"
+    piper_voice_path: str = ""         # .onnx voice model (tools/piper or voices/)
+    piper_bin: str = ""                # optional piper executable path (auto-detect if empty)
+    elevenlabs_model: str = "eleven_multilingual_v2"  # supports Hindi + English
     allow_overlap: bool = False        # blueprint: NO overlapping commentary by default
 
 
 @dataclass
 class ProviderSettings:
-    llm_provider: str = "template"     # template (offline) | groq
+    # template (offline) | groq | openai | openrouter | gemini | anthropic | ollama | custom
+    llm_provider: str = "template"
     llm_model: str = "llama-3.3-70b-versatile"
+    llm_base_url: str = ""             # custom/Ollama endpoint; empty = preset default
     llm_timeout_sec: float = 8.0
     llm_max_retries: int = 1
     obs_host: str = "127.0.0.1"

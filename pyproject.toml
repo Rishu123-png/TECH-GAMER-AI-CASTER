@@ -20,6 +20,7 @@ tts = ["edge-tts>=6.1"]
 audio = ["sounddevice>=0.4.6", "soundfile>=0.12"]
 obs = ["websockets>=12.0"]
 packaging = ["pyinstaller>=6.0"]
+security = ["keyring>=24.0"]
 dev = ["pytest>=8.0"]
 
 [project.scripts]

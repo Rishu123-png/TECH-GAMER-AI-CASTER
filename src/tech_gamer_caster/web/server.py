@@ -78,6 +78,8 @@ def make_handler(engine: CasterEngine):
                 self._send(200, engine.snapshot())
             elif self.path == "/api/history":
                 self._send(200, {"sessions": engine.history(20)})
+            elif self.path == "/api/ai/status":
+                self._send(200, engine.ai_status())
             else:
                 self._send(404, {"error": "not found"})
 
@@ -131,6 +133,20 @@ def make_handler(engine: CasterEngine):
                     result = {"obs": engine.obs.status()}
                 elif self.path == "/api/obs/checklist":
                     result = engine.obs_checklist()
+                elif self.path == "/api/ai/key":
+                    # Paste ANY provider key — app auto-recognises + secure-saves it.
+                    result = engine.paste_and_recognize_key(
+                        str(body.get("key", "")), body.get("provider_id") or None)
+                elif self.path == "/api/ai/provider":
+                    result = engine.set_ai_provider(
+                        str(body.get("provider_id", "template")),
+                        model=body.get("model"), base_url=body.get("base_url"))
+                elif self.path == "/api/ai/test":
+                    result = {"test": engine.test_ai_connection()}
+                elif self.path == "/api/elevenlabs/key":
+                    result = engine.save_elevenlabs_key(str(body.get("key", "")))
+                elif self.path == "/api/tts/provider":
+                    result = engine.set_tts_provider(str(body.get("provider", "null")))
                 elif self.path == "/api/capture/start":
                     from ..capture.replay import ReplaySource
                     from ..capture.screen import ScreenSource, SyntheticSource
