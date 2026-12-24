@@ -43,6 +43,19 @@ class GameEvent:
     metadata: dict = field(default_factory=dict)
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
     source: str = "vision"             # vision | simulation | manual
+    # Truth lanes (S1 spectator upgrade): "verified" = directly observed /
+    # OCR-confirmed; "inferred" = derived from verified evidence (heuristic
+    # match-start, booyah→match-end, multi-engagement counting);
+    # "uncertain" = something changed but semantics unconfirmed (generic
+    # ROI-diff). The LLM must never upgrade inferred/uncertain into facts.
+    verification_status: str = "verified"
+    # Raw visual-change strength (ROI diff magnitude) when applicable —
+    # kept distinct from both OCR confidence and event confidence.
+    vision_confidence: float | None = None
+    # Roster-verified identity links only. None unless a verified roster
+    # or HUD identity mapping actually established them — never guessed.
+    player_id: str | None = None
+    team_id: str | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -50,6 +63,9 @@ class GameEvent:
             "evidence": self.evidence, "player_name": self.player_name,
             "team_name": self.team_name, "player_count": self.player_count,
             "timestamp": self.timestamp, "source": self.source, "metadata": self.metadata,
+            "verification_status": self.verification_status,
+            "vision_confidence": self.vision_confidence,
+            "player_id": self.player_id, "team_id": self.team_id,
         }
 
 
@@ -108,6 +124,7 @@ class CommentarySettings:
     repetition_guard: bool = True
     max_queue: int = 6                 # drop low-priority speech beyond this backlog
     unverified_announcements: bool = False  # blueprint default: OFF, never announce shaky events
+    name_guard_enabled: bool = True  # S1: reject any line naming unverified players/teams (never reaches TTS)
 
 
 # Default HUD regions as (x0, y0, x1, y1) fractions of frame width/height.

@@ -115,6 +115,11 @@ class MatchMemory:
                 "player_count": ev.player_count,
                 "source": ev.source,
                 "gate": meta.get("gate"),
+                "verification_status": ev.verification_status,
+                "vision_confidence": ev.vision_confidence,
+                "player_id": ev.player_id,
+                "team_id": ev.team_id,
+                "team_name": ev.team_name,
                 "event_id": ev.id,
             })
         return out
@@ -128,6 +133,81 @@ class MatchMemory:
                 if name and name not in seen:
                     seen.append(name)
         return seen
+
+    def verified_identity_set(self) -> set[str]:
+        """Every player/team identity the match has actually verified.
+
+        This is the allow-list for generated commentary (name guard):
+        a name outside this set must never be spoken. Includes confirmed
+        player names, killers from feed entries, and team names only
+        when an event carried a verified ``team_name``.
+        """
+        names = set(self.confirmed_names())
+        for ev in self.events:
+            if ev.team_name:
+                names.add(ev.team_name)
+            meta_team = (ev.metadata or {}).get("team_name")
+            if meta_team:
+                names.add(meta_team)
+        return names
+
+    def match_state(self) -> dict:
+        """Structured MatchState with separated truth lanes (S1).
+
+        * ``facts`` — directly observed facts (OCR count/timer reads).
+        * ``confirmed_events`` — verified-status timeline events.
+        * ``inferences`` — inferred-status events (derived, must be
+          hedged by commentary, never stated as fact).
+        * ``unknown`` — information we explicitly do NOT have. Listing
+          unknowns is a feature: the LLM is told what it must not invent
+          (roster, minimap positions, camera focus until those modules
+          produce evidence).
+        ``uncertain_events`` are counted and referenced, never promoted.
+        """
+        facts: list[dict] = []
+        confirmed: list[dict] = []
+        inferences: list[dict] = []
+        uncertain_refs: list[dict] = []
+        for ev in self.events:
+            entry = {"type": ev.type.value, "timestamp": ev.timestamp,
+                     "evidence": ev.evidence, "confidence": round(ev.confidence, 3),
+                     "verification_status": ev.verification_status}
+            if ev.type in (EventType.PLAYER_COUNT_CHANGE, EventType.FINAL_ZONE) \
+                    and ev.player_count is not None:
+                facts.append({"kind": "player_count", "value": ev.player_count,
+                              "timestamp": ev.timestamp,
+                              "ocr_confidence": (ev.metadata or {}).get("ocr_confidence")})
+            if ev.type == EventType.SAFE_ZONE_CHANGE and (ev.metadata or {}).get("zone_timer_sec") is not None:
+                facts.append({"kind": "zone_timer_sec",
+                              "value": ev.metadata["zone_timer_sec"],
+                              "timestamp": ev.timestamp,
+                              "ocr_confidence": (ev.metadata or {}).get("ocr_confidence")})
+            if ev.verification_status == "verified":
+                confirmed.append(entry)
+            elif ev.verification_status == "inferred":
+                inferences.append(entry)
+            else:
+                uncertain_refs.append(entry)
+        unknown = [
+            "team roster / player→team mapping (no verified roster evidence yet)",
+            "minimap marker positions (minimap analysis unavailable)",
+            "spectator camera focus (camera-switch detection unavailable)",
+            "visible player world positions (tracking unavailable)",
+        ]
+        if uncertain_refs:
+            unknown.append(f"{len(uncertain_refs)} uncertain change(s) on screen "
+                           "whose meaning is NOT confirmed — do not narrate as facts")
+        return {
+            "match": {"tournament": self.tournament_name, "name": self.match_name,
+                      "number": self.match_number, "phase": self.phase},
+            "alive_player_count": self.current_player_count,
+            "facts": facts[-8:],
+            "confirmed_events": confirmed[-12:],
+            "inferences": inferences[-8:],
+            "uncertain_count": len(uncertain_refs),
+            "unknown": unknown,
+            "verified_names": sorted(self.verified_identity_set()),
+        }
 
     def recent_commentary_texts(self, n: int = 6) -> list[str]:
         return [c.text for c in self.commentary[-n:]]

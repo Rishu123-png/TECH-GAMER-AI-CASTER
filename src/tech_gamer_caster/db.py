@@ -32,7 +32,9 @@ CREATE TABLE IF NOT EXISTS game_events (
     id TEXT PRIMARY KEY, session_id INTEGER, event_type TEXT,
     confidence REAL, evidence TEXT, player_name TEXT, team_name TEXT,
     player_count INTEGER, source TEXT, created_at REAL,
-    metadata TEXT DEFAULT ''
+    metadata TEXT DEFAULT '',
+    verification_status TEXT DEFAULT 'verified',
+    vision_confidence REAL, player_id TEXT, team_id TEXT
 );
 CREATE TABLE IF NOT EXISTS commentary_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER,
@@ -76,6 +78,13 @@ class Database:
         if cols and "metadata" not in cols:
             self._conn.execute("ALTER TABLE game_events ADD COLUMN metadata TEXT DEFAULT ''")
             log.info("db migrated: game_events.metadata added")
+        # S1 spectator upgrade: truth-lane columns (additive, older DBs keep working)
+        for col, decl in (("verification_status", "TEXT DEFAULT 'verified'"),
+                          ("vision_confidence", "REAL"),
+                          ("player_id", "TEXT"), ("team_id", "TEXT")):
+            if cols and col not in cols:
+                self._conn.execute(f"ALTER TABLE game_events ADD COLUMN {col} {decl}")
+                log.info("db migrated: game_events.%s added", col)
 
     # -- sessions ----------------------------------------------------------
     def create_session(self, tournament_name, match_name, match_number, game_mode="Free Fire") -> int:
@@ -141,11 +150,13 @@ class Database:
             self._conn.execute(
                 "INSERT OR IGNORE INTO game_events"
                 " (id, session_id, event_type, confidence, evidence, player_name,"
-                "  team_name, player_count, source, created_at, metadata)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                "  team_name, player_count, source, created_at, metadata,"
+                "  verification_status, vision_confidence, player_id, team_id)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (event.id, session_id, event.type.value, event.confidence, event.evidence,
                  event.player_name, event.team_name, event.player_count, event.source,
-                 event.timestamp, meta_json))
+                 event.timestamp, meta_json, event.verification_status,
+                 event.vision_confidence, event.player_id, event.team_id))
             self._conn.commit()
 
     def save_commentary(self, session_id: int | None, line: CommentaryLine) -> None:

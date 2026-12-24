@@ -80,6 +80,25 @@ class CommentaryOrchestrator:
         self._last_generate_ms = gen_ms
         lines = [ln for ln in lines if ln.text.strip()]
 
+        # 5b) Name-safety guard (S1, second wall): applies to every
+        #     provider. Any line naming a player/team outside the verified
+        #     identity set is dropped here — before the audio queue, so it
+        #     can never reach ElevenLabs. Silence beats a wrong name.
+        if getattr(self.settings, "name_guard_enabled", True) and lines:
+            from .groq_commentary import filter_lines
+            verified = set(memory.verified_identity_set())
+            if event.player_name:
+                verified.add(event.player_name)
+            if (event.metadata or {}).get("killer"):
+                verified.add(event.metadata["killer"])
+            lines, rejected = filter_lines(lines, verified)
+            for _ln, bad in rejected:
+                log.warning("orchestrator name guard dropped line (unverified %s): %r",
+                            bad, _ln.text[:80])
+            if not lines:
+                self._record(event, [], "name_guard_rejected")
+                return [], "name_guard_rejected: unverified name in generated line"
+
         # 6) Repetition guard (token similarity vs recent lines)
         if self.settings.repetition_guard and lines:
             recent = memory.recent_commentary_texts(6)

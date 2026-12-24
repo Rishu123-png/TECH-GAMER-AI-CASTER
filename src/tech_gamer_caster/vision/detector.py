@@ -304,7 +304,7 @@ class EventDetector:
                     evidence=f"first HUD player-count read ({count} alive) — "
                              "match appears started (heuristic)",
                     player_count=count, timestamp=now, source="vision",
-                    metadata=hs_meta))
+                    metadata=hs_meta, verification_status="inferred"))
             pc_meta = {"ocr_text_tail": ocr_text[-80:]}
             if count_ocr_conf is not None:
                 pc_meta["ocr_confidence"] = count_ocr_conf
@@ -351,7 +351,7 @@ class EventDetector:
                 events.append(GameEvent(
                     type=EventType.MATCH_END, confidence=0.9,
                     evidence="Booyah screen implies match end (inference from verified Booyah text)",
-                    timestamp=now, source="vision",
+                    timestamp=now, source="vision", verification_status="inferred",
                     metadata={"inferred_from": "booyah", **b_meta}))
 
         # --- Named feed events from OCR (real player names, when read) ----------
@@ -398,6 +398,8 @@ class EventDetector:
                 type=EventType.KNOCK_DOWN if entry.action == "knock" else EventType.CONFIRMED_ELIMINATION,
                 confidence=round(min(conf, 0.97), 3), evidence=evidence,
                 player_name=entry.victim, timestamp=now, source="vision",
+                verification_status="verified",
+                vision_confidence=round(diff, 3) if diff_fired else None,
                 metadata=meta))
             key = self._feed_key(entry.killer, entry.victim, entry.action)
             self._announced_feed[key] = now
@@ -412,7 +414,8 @@ class EventDetector:
                 type=EventType.KILL_FEED_CHANGE,
                 confidence=round(min(0.95, 0.55 + diff * 2.0), 3),
                 evidence="kill feed area changed on screen (no readable name)",
-                timestamp=now, source="vision", metadata={"diff": round(diff, 4)}))
+                timestamp=now, source="vision", verification_status="uncertain",
+                vision_confidence=round(diff, 3), metadata={"diff": round(diff, 4)}))
             self._killfeed_times.append(now)
 
         if diff_fired or named_fired:
@@ -422,7 +425,7 @@ class EventDetector:
                     type=EventType.MULTIPLE_ENGAGEMENTS, confidence=0.85,
                     evidence=f"{len(recent)} kill-feed events within "
                              f"{int(self.s.multi_engagement_window_sec)}s",
-                    timestamp=now, source="vision"))
+                    timestamp=now, source="vision", verification_status="inferred"))
 
         # --- Zone timer from OCR ---------------------------------------------------
         if zone_timer is not None and (self._last_zone_timer is None
@@ -449,7 +452,8 @@ class EventDetector:
                 events.append(GameEvent(
                     type=EventType.SAFE_ZONE_CHANGE, confidence=round(min(0.9, 0.5 + zdiff * 2), 3),
                     evidence="zone indicator area changed on screen",
-                    timestamp=now, source="vision", metadata={"diff": round(zdiff, 4)}))
+                    timestamp=now, source="vision", verification_status="inferred",
+                    vision_confidence=round(zdiff, 3), metadata={"diff": round(zdiff, 4)}))
         self._prev_zone = zone
 
         if events:

@@ -451,7 +451,7 @@ class CasterEngine:
                     self._handle_event(GameEvent(
                         EventType.INACTIVITY, confidence=0.8,
                         evidence=f"no confirmed event for {int(now-last_ev)}s",
-                        timestamp=now, source="vision"))
+                        timestamp=now, source="vision", verification_status="inferred"))
             latency_ms = (time.time() - t0) * 1000
             self._latencies.append(latency_ms)
             if self.session_id:
@@ -714,6 +714,7 @@ class CasterEngine:
             "uncertain_events": self._uncertain_count,
             "avg_latency_ms": round(avg_lat, 1),
             "timeline": self.memory.timeline(20),
+            "match_state": self.memory.match_state(),
             "performance": self._performance(),
             "recent_events": list(self._recent_events)[-12:],
             "recent_commentary": list(self._recent_lines)[-12:],
@@ -726,6 +727,7 @@ class CasterEngine:
                 "silence_tolerance_sec": self.config.commentary.silence_tolerance_sec,
                 "repetition_guard": self.config.commentary.repetition_guard,
                 "unverified_announcements": self.config.commentary.unverified_announcements,
+                "name_guard_enabled": self.config.commentary.name_guard_enabled,
             },
             "vision": self.vision_readout(),
             "vision_settings": {

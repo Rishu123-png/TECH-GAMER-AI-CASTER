@@ -242,22 +242,30 @@ class GroqProvider(LLMProvider):
         if not self.api_key:
             log.warning("Groq provider selected but GROQ_API_KEY is not set; using template brain")
             return self.fallback.generate(event, memory, casters, settings)
-        user_prompt = (
-            f"Verified event: {event.type.value} (confidence {event.confidence:.2f})\n"
-            f"Evidence: {event.evidence}\n"
-            f"Confirmed player name: {event.player_name or '(none - do not invent one)'}\n"
-            f"Confirmed player count: {event.player_count if event.player_count is not None else memory.current_player_count}\n"
-            f"Match context:\n{memory.context_summary()}\n"
-            f"Recent commentary (do not repeat): {memory.recent_commentary_texts(4)}\n"
-            f"Language style: {settings.language}, {settings.style}, dialogue length {settings.dialogue_length}."
-        )
+        from .groq_commentary import build_context_packet, packet_to_prompt
+        packet = build_context_packet(event, memory, casters, settings)
+        user_prompt = packet_to_prompt(packet)
         last_exc: Exception | None = None
         for attempt in range(self.max_retries + 1):
             try:
                 lines = self._call(user_prompt, event, casters, settings)
                 if lines:
-                    return lines
-                log.warning("Groq returned no usable lines (attempt %d)", attempt + 1)
+                    # S1 name safety: a line naming anyone outside the
+                    # verified identity set is rejected wholesale and
+                    # never reaches the audio queue / ElevenLabs.
+                    from .groq_commentary import filter_lines
+                    verified = set(memory.verified_identity_set())
+                    if event.player_name:
+                        verified.add(event.player_name)
+                    if (event.metadata or {}).get("killer"):
+                        verified.add(event.metadata["killer"])
+                    lines, rejected = filter_lines(lines, verified)
+                    for _ln, bad in rejected:
+                        log.warning("name guard rejected line (unverified %s): %r",
+                                    bad, _ln.text[:80])
+                    if lines:
+                        return lines
+                    log.warning("Groq lines all rejected by name guard (attempt %d)", attempt + 1)
             except Exception as exc:  # network/quota/timeout — never crash the caster
                 last_exc = exc
                 log.warning("Groq call failed (attempt %d): %s", attempt + 1, type(exc).__name__)
@@ -265,13 +273,14 @@ class GroqProvider(LLMProvider):
         return self.fallback.generate(event, memory, casters, settings)
 
     def _call(self, user_prompt, event, casters, settings) -> list[CommentaryLine]:
+        from .groq_commentary import GROQ_SYSTEM_PROMPT
         payload = {
             "model": self.model,
             "temperature": 0.7,
-            "max_tokens": 220,
+            "max_tokens": 320,
             "response_format": {"type": "json_object"},
             "messages": [
-                {"role": "system", "content": _SYSTEM_PROMPT},
+                {"role": "system", "content": GROQ_SYSTEM_PROMPT},
                 {"role": "user", "content": user_prompt},
             ],
         }
@@ -296,23 +305,17 @@ class GroqProvider(LLMProvider):
             profile = casters.get(speaker)
             if profile and (not profile.enabled or profile.muted):
                 continue
-            # Hallucination guard: a name the model "found" that is not in the
-            # verified context gets the line rejected (template fallback then
-            # covers this event if nothing survives).
-            if event.player_name is None and profile is not None:
-                text = self._strip_unverified_names(text, event)
+            # Name safety is enforced in generate() via filter_lines
+            # against the verified identity set (S1) — see
+            # brain/groq_commentary.py. Nothing unverified reaches TTS.
             seen_speakers.add(speaker)
             out.append(CommentaryLine(speaker, _trim(text, settings.dialogue_length), event.type,
                                       est_duration_sec=_est_duration(text, profile.speed if profile else 1.0)))
         return out
 
-    @staticmethod
-    def _strip_unverified_names(text: str, event: GameEvent) -> str:
-        # Conservative guard: we cannot reliably parse names from Hinglish
-        # free text, so when no name is verified we simply trust the strict
-        # prompt + the generic-template fallback on empty output, and log.
-        # (Documented limitation — see docs/ROADMAP_AND_CHECKLIST.md.)
-        return text
+    # (S1: the former no-op _strip_unverified_names is gone. Name safety
+    # now lives in brain/groq_commentary.filter_lines and is applied in
+    # generate() above AND again in the orchestrator as a second wall.)
 
 
 # Any OpenAI-compatible endpoint (OpenAI/OpenRouter/Gemini/Anthropic/Ollama/
