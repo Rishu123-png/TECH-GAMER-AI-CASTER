@@ -24,4 +24,11 @@ class FrameSource(ABC):
         pass
 
     def status(self) -> dict:
+        """Live source health for dashboards.
+
+        Contract: every key beyond ``name``/``connected`` is optional, but
+        when a source knows a fact (OBS: scene/source/resolution/
+        last-frame/acquire-ms/reconnects; replay: path) it must report it
+        honestly — dashboards must never label one input mode as another.
+        """
         return {"name": self.name, "connected": True}

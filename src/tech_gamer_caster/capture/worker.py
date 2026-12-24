@@ -110,8 +110,13 @@ class CaptureWorker:
 
     def status(self) -> dict:
         pf = self.preview_frame()
+        try:
+            source_status = self.source.status()
+        except Exception:
+            source_status = {}
         return {
             "source": getattr(self.source, "name", "unknown"),
+            "source_status": source_status,
             "running": self.running,
             "state": self.state,
             "frames_seen": self.frames_seen,
