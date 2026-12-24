@@ -400,7 +400,39 @@ def build_parser() -> argparse.ArgumentParser:
 
     doc = sub.add_parser("doctor", help="environment checks")
     doc.set_defaults(func=cmd_doctor)
+    ev = sub.add_parser("eval", help="score detector on a labelled manifest (scripted JSON; S6)")
+    ev.add_argument("--manifest", required=True, help="evaluation manifest JSON path")
+    ev.add_argument("--json-out", default="", help="optional: write full JSON report here")
+    ev.set_defaults(func=cmd_eval)
     return p
+
+
+def cmd_eval(args) -> int:
+    """S6: evaluate detector against a labelled manifest.
+
+    Exit 0 = passed (precision/recall gates + zero false-name
+    violations), 1 = failed gates, 2 = manifest unreadable. Scripted
+    manifests are deterministic; real-footage accuracy still requires
+    labelled recordings on the user's PC.
+    """
+    import json as _json
+    from pathlib import Path as _P
+    from .evaluation import evaluate_manifest, format_report
+    path = _P(args.manifest)
+    if not path.is_file():
+        print(f"eval manifest not found: {path}", file=sys.stderr)
+        return 2
+    try:
+        manifest = _json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        print(f"eval manifest unreadable: {exc}", file=sys.stderr)
+        return 2
+    report = evaluate_manifest(manifest)
+    print(format_report(report))
+    if args.json_out:
+        _P(args.json_out).write_text(_json.dumps(report, indent=2), encoding="utf-8")
+        print(f"report written: {args.json_out}")
+    return 0 if report["passed"] else 1
 
 
 def main(argv=None) -> int:
