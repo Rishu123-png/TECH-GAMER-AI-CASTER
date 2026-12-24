@@ -1,5 +1,11 @@
 # OBS Routing Runbook — AI commentary ko OBS recording mein proof karna
 
+> Video input (gameplay frames OBS se lena) is runbook ka hissa nahi hai —
+> uske liye dekho **OBS_INTEGRATION_TEST.md** (`obs-list`, exact
+> scene/source screenshot capture, reconnect, non-interference proof).
+> Ye runbook sirf **audio routing** (commentary voices OBS recording mein)
+> ka proof hai. Architecture/audit: **OBS_FIRST_AUDIT.md**.
+
 **Golden rule:** App mein awaaz sunna proof *nahi* hai. Proof hai — **private OBS recording**
 playback karne par **dono caster voices** gameplay ke saath clear sunai dena, bina double-echo,
 clipping ya overlap ke. Ye runbook wahi test ke liye hai (blueprint §11H, §20 items 15/20).

@@ -114,6 +114,10 @@ class TestDetectorNameGate(unittest.TestCase):
         self.assertEqual(elims[0].player_name, "RahulVerma")
         self.assertEqual(elims[0].metadata["ocr_confidence"], 0.7)
         self.assertEqual(elims[0].metadata["confidence_source"], "ocr")
+        # two agreeing reads combine: 1-(1-.7)^2 = .91 → event conf clears 0.80
+        self.assertEqual(elims[0].metadata["confirmations"], 2)
+        self.assertAlmostEqual(elims[0].metadata["ocr_confidence_combined"], 0.91, places=3)
+        self.assertGreaterEqual(elims[0].confidence, 0.80)
         self.assertIn("ocr_conf=0.70", elims[0].evidence)
         ev4 = d.detect(changed(f1).with_roi_filled(0.62, 0.02, 0.99, 0.30, 60))
         self.assertFalse(any(e.type == EventType.CONFIRMED_ELIMINATION for e in ev4),

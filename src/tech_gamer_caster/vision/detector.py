@@ -184,27 +184,27 @@ class EventDetector:
             "raw": entry.raw_line[:120], "at": now})
         self.rejected_names = self.rejected_names[-10:]
 
-    def _name_gate(self, entry, now: float) -> tuple[bool, str]:
+    def _name_gate(self, entry, now: float) -> tuple[bool, str, int]:
         """Decide whether a parsed feed entry may become a named event.
 
-        Returns (fire, reason). Confidence-less entries (parser prior)
-        keep the legacy single-frame behaviour. Entries WITH OCR
-        confidence must clear the min-confidence floor and either a
-        single high-confidence read or repeated sightings in the window.
+        Returns (fire, reason, sightings). Confidence-less entries
+        (parser prior) keep the legacy single-frame behaviour. Entries
+        WITH OCR confidence must clear the min-confidence floor and either
+        a single high-confidence read or repeated sightings in the window.
         Repeat suppression applies to every path: a confirmed entry fires
         once, not on every frame its feed line persists.
         """
         key = self._feed_key(entry.killer, entry.victim, entry.action)
         last_fired = self._announced_feed.get(key)
         if last_fired is not None and now - last_fired < self.s.feed_repeat_suppress_sec:
-            return False, "repeat_suppressed"
+            return False, "repeat_suppressed", 0
         if entry.ocr_confidence is None:
-            return True, "parser_prior_single_frame"
+            return True, "parser_prior_single_frame", 1
         if entry.ocr_confidence < self.s.ocr_name_min_confidence:
             self._reject_name(entry, now,
                               f"ocr_confidence {entry.ocr_confidence:.2f} < "
                               f"min {self.s.ocr_name_min_confidence:.2f}")
-            return False, "rejected_low_ocr_confidence"
+            return False, "rejected_low_ocr_confidence", 0
         # expire stale pending sightings outside the confirm window
         pend = self._pending.get(key)
         if pend is None or now - pend["first_seen_at"] > self.s.name_confirm_window_sec:
@@ -214,10 +214,10 @@ class EventDetector:
         pend["conf_sum"] += entry.ocr_confidence
         pend["entry"] = entry
         if entry.ocr_confidence >= self.s.name_single_frame_confidence:
-            return True, "single_high_confidence_read"
+            return True, "single_high_confidence_read", pend["count"]
         if pend["count"] >= max(1, self.s.name_confirmations):
-            return True, f"confirmed_over_{pend['count']}_frames"
-        return False, f"pending_confirmation_{pend['count']}/{self.s.name_confirmations}"
+            return True, f"confirmed_over_{pend['count']}_frames", pend["count"]
+        return False, f"pending_confirmation_{pend['count']}/{self.s.name_confirmations}", pend["count"]
 
     def _refresh_pending_readout(self, now: float) -> None:
         out = []
@@ -360,10 +360,18 @@ class EventDetector:
         # and once-only firing per feed line (see _name_gate).
         named_fired = False
         for entry in feed_entries:
-            fire, gate_reason = self._name_gate(entry, now)
+            fire, gate_reason, sightings = self._name_gate(entry, now)
             if not fire:
                 continue
             conf = entry.confidence
+            combined_ocr = None
+            if entry.ocr_confidence is not None and sightings > 1:
+                # Independent repeated reads of the same name are stronger
+                # evidence than one read: combine as 1-(1-p)^n. The raw
+                # per-read ocr_confidence stays in metadata untouched.
+                from .killfeed import ocr_event_confidence
+                combined_ocr = round(1 - (1 - entry.ocr_confidence) ** sightings, 3)
+                conf = ocr_event_confidence(combined_ocr)
             if diff_fired:
                 if entry.ocr_confidence is None:
                     conf = max(conf, 0.88)  # legacy: visual change + names agree
@@ -380,6 +388,8 @@ class EventDetector:
             meta = {"killer": entry.killer, "action": entry.action,
                     "ocr_line": entry.raw_line[:120],
                     "ocr_confidence": entry.ocr_confidence,
+                    "ocr_confidence_combined": combined_ocr,
+                    "confirmations": sightings,
                     "confidence_source": entry.confidence_source,
                     "killer_confidence": entry.killer_confidence,
                     "victim_confidence": entry.victim_confidence,

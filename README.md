@@ -189,7 +189,7 @@ Groq fail/quota/timeout ho toh us event ke liye automatically **template brain**
 ## Tournament-day workflow (Kick stream)
 
 1. Desktop app launch karo → Dashboard par system status check.
-2. **Input Manager**: Direct Capture (game window/display) ya OBS mode; replay se pehle rehearsal kar lo.
+2. **Input Manager**: **OBS mode (primary)** — exact scene/source chuno (List OBS dabao, dropdowns real OBS se bharenge), phir Start Capture; Direct Capture (game window/display) aur Replay alag fallback modes hain. Pehle `python -m tech_gamer_caster obs-list` se exact source name confirm kar lo (guide: docs/OBS_INTEGRATION_TEST.md).
 3. **OBS Integration**: WebSocket connect; **private OBS recording test** — dono voices recording mein saaf sunai deni chahiye (sirf app mein sun-na kaafi nahi). Audio ko us device par bhejo jo OBS capture karta hai (desktop audio / virtual cable).
 4. **Commentators + Commentary Studio**: voices, volumes, Hinglish preset (A play-by-play, B analyst+humour, Haryanvi occasional, unverified OFF).
 5. **Audio Studio**: test voice A/B, master volume, TTS provider (Windows offline ya Edge).

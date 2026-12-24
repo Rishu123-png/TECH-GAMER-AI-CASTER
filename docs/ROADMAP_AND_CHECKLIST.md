@@ -10,12 +10,12 @@ Sandbox Linux hai (koi Windows GUI, OBS, Free Fire ya API key nahi), isliye live
 |---|---|---|
 | M0 Project Foundation | ✅ Done | pyproject, config (TOML+env secrets), redacting logging, SQLite schema, CLI skeleton |
 | M1 Desktop UI | ✅ Code complete, ⚠️ GUI-verify pending | 11 pages PySide6 mein, sab controls `CasterEngine` se wired; `py_compile` pass. Dashboard polished (state pill, timer, latency graph, confidence ticker, colour feed, state-aware buttons). Windows par launch + screenshot baaki |
-| M2 Gameplay Input | ✅ Worker done, window-picker pending | ReplaySource, ScreenSource (MSS/Pillow), SyntheticSource + CaptureWorker (live pump, FPS/stats, preview frame for desktop pixmap + web /preview.png). Specific game-window selection UI baaki |
-| M3 Vision Engine | 🟡 Core + calibration done | ROI-diff kill-feed/zone detection (configurable ROIs) + OCR provider interface (Null/Tesseract/Paddle) + confidence + `calibrate` CLI/UI sliders se threshold tuning. Real Free Fire footage par calibration baaki |
-| M4 Validation + Memory | ✅ Done (unit-tested) | Confidence gate, per-match isolated memory, dedup/cooldown, audit log |
+| M2 Gameplay Input | ✅ OBS-first implemented, Windows-verify pending | **OBSFrameSource** (GetSourceScreenshot, exact scene/source verify, reconnect+backoff, rich status: fps/res/last-frame/acquire-ms) is now the primary input; Direct Screen (MSS/window-title), Replay, Synthetic remain separate labelled fallbacks. CaptureWorker pumps all with live preview. Real OBS runbook: OBS_INTEGRATION_TEST.md |
+| M3 Vision Engine | 🟡 Core + OCR confidence done | ROI-diff + OCR words with **engine confidences/boxes** (Paddle prob, Tesseract TSV); parser attaches per-name OCR confidence; detector name-gate (reject <0.50, single-frame ≥0.90, else 2-frame confirm, combined confidence, once-only firing); zone timer/Booyah gated; MATCH_START heuristic + Booyah→MATCH_END labelled. Real FF footage par accuracy/calibration baaki |
+| M4 Validation + Memory | ✅ Done (unit-tested) | Confidence gate, per-match isolated memory, dedup/cooldown, audit log, **structured timeline** (evidence + event/OCR confidences + verified names) shared by both casters and persisted to DB `metadata` |
 | M5 AI Commentary Brain | ✅ Multi-provider | Offline Hinglish template brain (tested) + any-key paste/recognize (Groq/OpenAI/OpenRouter/Gemini/Anthropic/Ollama/Custom presets, secure store, masked status) + model-compare harness. Real key se Hinglish quality test tumhare account par baaki |
 | M6 Dual TTS | 🟡 Realistic voice providers added, audition pending | Sequential no-overlap queue + playback chain (sounddevice+soundfile → Windows player). Providers: simulated, Windows SAPI, Edge neural, **ElevenLabs** (key paste, multilingual Hindi) aur **Piper offline neural** (download script). Voice diagnostics hint har dashboard par. Asli voice audition (ElevenLabs/Piper/Edge compare) tumhare PC par baaki — browser voice robotic fallback hai |
-| M7 OBS Integration | 🟡 Client done, routing test pending | WebSocket v5 auth (hash unit-tested), connect/status. OBS mein audio routing + private recording review baaki |
+| M7 OBS Integration | 🟡 Video input + routing code done, live test pending | WebSocket v5 auth/status + scene/input discovery + **GetSourceScreenshot video input** (read-only; streaming/recording untouched) + audio routing checklist. Real OBS par screenshot/reconnect/non-interference proof baaki — procedure: OBS_INTEGRATION_TEST.md |
 | M8 Reliability + Rehearsal | 🟡 Packaging ready, rehearsal tumhare PC par | PyInstaller spec + `scripts/build_exe.py/.bat` + Windows setup script (`setup_windows.ps1/.bat`) taiyar — .exe Windows par build hona baaki. Recorded match replay test, latency benchmark tumhare PC par |
 
 ## Release checklist (§20) — 0/20 se aage, imaandari ke saath
@@ -25,7 +25,7 @@ Sandbox Linux hai (koi Windows GUI, OBS, Free Fire ya API key nahi), isliye live
 | 1 | Application launches without errors | 🟡 CLI/web/CLI-simulate launches verified; desktop needs Windows |
 | 2 | Dashboard controls work correctly | ✅ Engine logic tested (web API + unit); desktop buttons same engine |
 | 3 | Direct screen capture works | 🟡 ScreenSource implemented (MSS path); live Windows test pending |
-| 4 | OBS input works | 🟡 OBS client + ScreenSource-combo design; live OBS test pending |
+| 4 | OBS input works | 🟡 OBSFrameSource (screenshot of exact source, verified, reconnect) implemented + fake-protocol tests; live OBS test pending (`obs-list` + runbook) |
 | 5 | Gameplay preview is correct | 🟡 Replay/synthetic frames flow through detector; live preview worker pending |
 | 6 | Kill-feed detection is tested | ✅ Synthetic ROI-change tests (identical frame = no event) |
 | 7 | Event confidence validation works | ✅ Validator tests: 0.40 suppressed, elimination needs 0.80 |
