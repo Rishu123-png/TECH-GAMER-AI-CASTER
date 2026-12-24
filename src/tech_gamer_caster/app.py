@@ -41,6 +41,12 @@ class CasterEngine:
         self.template_brain = TemplateBrainProvider()
         self.orchestrator = CommentaryOrchestrator(
             self._build_provider(), self.validator, self.config.commentary)
+        from .audio.credits import CreditTracker
+        self.credit_tracker = CreditTracker(
+            session_budget=self.config.audio.elevenlabs_session_budget,
+            warn_fraction=self.config.audio.elevenlabs_warn_fraction,
+            on_log=lambda caster_id, est, actual, kind, detail: self._log_credit(
+                caster_id, est, actual, kind, detail))
         self.mixer = AudioMixer(build_tts_provider(self.config.audio.tts_provider),
                                 self.config.audio, self.config.casters,
                                 on_spoken=self._on_spoken_line)
@@ -228,9 +234,47 @@ class CasterEngine:
     def rebuild_tts(self) -> None:
         from .audio.tts import build_tts_provider
         a = self.config.audio
+        # Keep the tracker (session spend survives provider rebuilds);
+        # refresh budget from settings in case they changed.
+        self.credit_tracker.session_budget = int(a.elevenlabs_session_budget)
+        self.credit_tracker.warn_fraction = float(a.elevenlabs_warn_fraction)
         self.mixer.tts = build_tts_provider(
             a.tts_provider, voice_path=a.piper_voice_path, piper_bin=a.piper_bin,
-            elevenlabs_model=a.elevenlabs_model, elevenlabs_key=self._resolve_elevenlabs_key())
+            elevenlabs_model=a.elevenlabs_model, elevenlabs_key=self._resolve_elevenlabs_key(),
+            credit_tracker=self.credit_tracker,
+            cache_enabled=bool(a.elevenlabs_cache_enabled))
+
+    def _log_credit(self, caster_id: str, est: int, actual, kind: str, detail: str) -> None:
+        try:
+            self.db.log_credit(self.session_id, caster_id, est, actual, kind, detail)
+        except Exception:
+            pass
+
+    def refresh_elevenlabs_usage(self) -> dict:
+        """Pull provider-reported actual usage (account character_count /
+        character_limit) from ElevenLabs' subscription endpoint.
+
+        Honest failure: returns the tracker status plus ``error`` — the
+        estimated session numbers remain valid without it.
+        """
+        import json as _json
+        import urllib.request as _url
+        key = self._resolve_elevenlabs_key()
+        if not key:
+            return {**self.credit_tracker.status(), "error": "no ElevenLabs key configured"}
+        req = _url.Request("https://api.elevenlabs.io/v1/users/subscription",
+                           headers={"xi-api-key": key, "Accept": "application/json"})
+        try:
+            with _url.urlopen(req, timeout=10) as resp:
+                data = _json.loads(resp.read().decode("utf-8") or "{}")
+            self.credit_tracker.set_provider_reported(
+                data.get("character_count"), data.get("character_limit"))
+            log.info("ElevenLabs usage refreshed: %s / %s",
+                     data.get("character_count"), data.get("character_limit"))
+            return {**self.credit_tracker.status(), "error": None}
+        except Exception as exc:
+            return {**self.credit_tracker.status(),
+                    "error": f"usage refresh failed: {type(exc).__name__}"}
 
     # -- HUD ROI calibration -------------------------------------------------
     def recalibrate(self, rois: dict | None = None, threshold: float | None = None) -> dict:
@@ -311,6 +355,7 @@ class CasterEngine:
             self.session_id = self.db.create_session(
                 tournament_name, match_name, match_number)
             self.memory.start_match(self.session_id, tournament_name, match_name, match_number)
+            self.credit_tracker.reset_session()   # per-session ElevenLabs budget restart (S2)
             self.detector.reset()
             self.orchestrator.reset()
             self._uncertain_count = 0
@@ -715,6 +760,7 @@ class CasterEngine:
             "avg_latency_ms": round(avg_lat, 1),
             "timeline": self.memory.timeline(20),
             "match_state": self.memory.match_state(),
+            "elevenlabs_credits": self.credit_tracker.status(),
             "performance": self._performance(),
             "recent_events": list(self._recent_events)[-12:],
             "recent_commentary": list(self._recent_lines)[-12:],

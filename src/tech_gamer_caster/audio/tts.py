@@ -192,12 +192,22 @@ class ElevenLabsProvider(TTSProvider):
     API_ROOT = "https://api.elevenlabs.io/v1"
 
     def __init__(self, api_key: str | None = None, model: str = "eleven_multilingual_v2",
-                 out_dir: str = "data/tts", http_post=None):
+                 out_dir: str = "data/tts", http_post=None, credit_tracker=None,
+                 fallback=None, cache_dir: str | None = None):
         self.api_key = api_key
         self.model = model or "eleven_multilingual_v2"
         self.out_dir = Path(out_dir)
         self.http_post = http_post  # injectable for offline tests: (url, headers, payload)->bytes
         self._warned_no_key = False
+        # S2 credit control: budget gate + usage recording (optional so
+        # direct construction in tests stays simple), local fallback
+        # provider (Piper) used instead of ever silently overspending,
+        # and an mp3 cache so identical lines are never re-billed.
+        self.credit_tracker = credit_tracker
+        self.fallback = fallback
+        self.cache_dir = Path(cache_dir) if cache_dir else None
+        self.cache_hits = 0
+        self.fallback_uses = 0
 
     def _post(self, url: str, headers: dict, payload: dict) -> bytes:
         if self.http_post is not None:
@@ -208,25 +218,66 @@ class ElevenLabsProvider(TTSProvider):
         with urllib.request.urlopen(req, timeout=30) as resp:
             return resp.read()
 
+    def _fallback_speak(self, text, profile, master_volume, reason: str) -> bool:
+        """Local fallback (Piper if configured, else simulated). Counted
+        and logged — a fallback is never silent about itself."""
+        self.fallback_uses += 1
+        log.warning("ElevenLabs unavailable (%s) — using %s voice for caster %s",
+                    reason, (self.fallback.name if self.fallback else "simulated"),
+                    profile.caster_id)
+        if self.fallback is not None:
+            return self.fallback.speak(text, profile, master_volume)
+        return NullTTS().speak(text, profile, master_volume)
+
+    def _resolve_voice(self, profile) -> str:
+        voice = (getattr(profile, "elevenlabs_voice_id", "") or "").strip()
+        if not voice:
+            voice = (profile.voice_id or "").strip()
+        if not voice or voice.startswith("hi-IN-"):
+            voice = "21m00Tcm4TlvDq8ikWAM"  # Rachel (warm female, multilingual model)
+            log.info("ElevenLabs: no valid voice_id for caster %s, using default Rachel", profile.caster_id)
+        return voice
+
+    def _cache_path(self, voice: str, profile, text: str, stability: float, similarity: float, speed: float):
+        if self.cache_dir is None:
+            return None
+        import hashlib
+        key_src = f"{voice}|{self.model}|{stability}|{similarity}|{speed}|{text}"
+        return self.cache_dir / (hashlib.sha256(key_src.encode()).hexdigest()[:32] + ".mp3")
+
     def speak(self, text: str, profile: CasterProfile, master_volume: float) -> bool:
         if not self.api_key:
             if not self._warned_no_key:
                 log.warning("ElevenLabs provider selected but no API key configured "
                             "(Settings → ElevenLabs key paste karo); simulating speech")
                 self._warned_no_key = True
-            return NullTTS().speak(text, profile, master_volume)
-        voice = (profile.voice_id or "").strip()
-        if not voice or voice.startswith("hi-IN-"):
-            # Edge voice names don't exist on ElevenLabs — fall back to a known default
-            voice = "21m00Tcm4TlvDq8ikWAM"  # Rachel (warm female, multilingual model)
-            log.info("ElevenLabs: no valid voice_id for caster %s, using default Rachel", profile.caster_id)
+            return self._fallback_speak(text, profile, master_volume, "no API key")
+        voice = self._resolve_voice(profile)
+        stability = float(getattr(profile, "elevenlabs_stability", 0.5) or 0.5)
+        similarity = float(getattr(profile, "elevenlabs_similarity", 0.75) or 0.75)
+        speed = max(0.7, min(1.2, float(profile.speed or 1.0)))
+        # Cache first: identical approved lines are never re-billed.
+        cache_path = self._cache_path(voice, profile, text, stability, similarity, speed)
+        if cache_path is not None and cache_path.exists():
+            self.cache_hits += 1
+            if self.credit_tracker is not None:
+                self.credit_tracker.record(profile.caster_id, text, cache_hit=True)
+            log.info("ElevenLabs cache hit for caster %s (%s)", profile.caster_id, cache_path.name)
+            return play_audio_file(cache_path, profile.volume * master_volume)
+        # Budget gate BEFORE any spend: hard stop at exhaustion.
+        if self.credit_tracker is not None:
+            ok, est = self.credit_tracker.can_afford(profile.caster_id, text)
+            if not ok:
+                return self._fallback_speak(
+                    text, profile, master_volume,
+                    f"session credit budget exhausted (needs ~{est} more)")
         url = f"{self.API_ROOT}/text-to-speech/{voice}"
         payload = {
             "text": text,
             "model_id": self.model,
             "voice_settings": {
-                "stability": 0.5, "similarity_boost": 0.75,
-                "speed": max(0.7, min(1.2, float(profile.speed or 1.0))),
+                "stability": stability, "similarity_boost": similarity,
+                "speed": speed,
             },
         }
         headers = {"xi-api-key": self.api_key, "Content-Type": "application/json",
@@ -234,14 +285,25 @@ class ElevenLabsProvider(TTSProvider):
         try:
             audio = self._post(url, headers, payload)
         except Exception as exc:
-            log.warning("ElevenLabs TTS failed (%s) — check key/quota/voice_id", type(exc).__name__)
-            return NullTTS().speak(text, profile, master_volume)
+            code = getattr(exc, "code", None)   # HTTPError: 401/403/429 = auth/quota
+            reason = (f"HTTP {code} (auth/quota)" if code in (401, 403, 429)
+                      else type(exc).__name__)
+            log.warning("ElevenLabs TTS failed (%s) — check key/quota/voice_id", reason)
+            return self._fallback_speak(text, profile, master_volume, reason)
         if not audio:
             log.warning("ElevenLabs returned empty audio; simulating")
-            return NullTTS().speak(text, profile, master_volume)
-        self.out_dir.mkdir(parents=True, exist_ok=True)
-        out = self.out_dir / f"el_{profile.caster_id}_{int(time.time()*1000)}.mp3"
-        out.write_bytes(audio)
+            return self._fallback_speak(text, profile, master_volume, "empty audio")
+        # Charge recorded only after a successful synthesis.
+        if self.credit_tracker is not None:
+            self.credit_tracker.record(profile.caster_id, text, actual_chars=None)
+        if cache_path is not None:
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            cache_path.write_bytes(audio)
+            out = cache_path
+        else:
+            self.out_dir.mkdir(parents=True, exist_ok=True)
+            out = self.out_dir / f"el_{profile.caster_id}_{int(time.time()*1000)}.mp3"
+            out.write_bytes(audio)
         if play_audio_file(out, profile.volume * master_volume):
             return True
         log.warning("ElevenLabs audio saved (%s) but playback backend missing — "
@@ -306,14 +368,23 @@ class PiperTTSProvider(TTSProvider):
 
 def build_tts_provider(name: str, voice_path: str = "", piper_bin: str = "",
                        elevenlabs_model: str = "eleven_multilingual_v2",
-                       elevenlabs_key: str | None = None) -> TTSProvider:
+                       elevenlabs_key: str | None = None, credit_tracker=None,
+                       cache_enabled: bool = False,
+                       cache_dir: str = "data/tts_cache") -> TTSProvider:
     key = (name or "null").lower()
     if key == "windows":
         return WindowsSAPITTS()
     if key == "edge":
         return EdgeTTSProvider()
     if key == "elevenlabs":
-        return ElevenLabsProvider(api_key=elevenlabs_key, model=elevenlabs_model)
+        # S2 fallback chain: ElevenLabs → Piper (offline neural) → simulated.
+        # Piper without a downloaded voice still degrades to NullTTS inside
+        # its own speak(), so passing it unconditionally is safe + honest.
+        fallback = PiperTTSProvider(voice_path=voice_path, piper_bin=piper_bin)
+        return ElevenLabsProvider(
+            api_key=elevenlabs_key, model=elevenlabs_model,
+            credit_tracker=credit_tracker, fallback=fallback,
+            cache_dir=cache_dir if cache_enabled else None)
     if key == "piper":
         return PiperTTSProvider(voice_path=voice_path, piper_bin=piper_bin)
     return NullTTS()

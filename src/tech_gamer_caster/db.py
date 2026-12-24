@@ -50,6 +50,11 @@ CREATE TABLE IF NOT EXISTS performance_logs (
 CREATE TABLE IF NOT EXISTS provider_settings (
     key TEXT PRIMARY KEY, value TEXT
 );
+CREATE TABLE IF NOT EXISTS credit_usage (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER, ts REAL,
+    caster_id TEXT, chars_est INTEGER, chars_actual INTEGER,
+    kind TEXT, detail TEXT
+);
 CREATE TABLE IF NOT EXISTS audit_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER,
     action TEXT, detail TEXT, created_at REAL
@@ -208,6 +213,28 @@ class Database:
         with self._lock:
             return [dict(r) for r in self._conn.execute(
                 "SELECT * FROM commentary_logs WHERE session_id=? ORDER BY created_at", (session_id,))]
+
+    # -- ElevenLabs credit usage (S2) -----------------------------------------
+    def log_credit(self, session_id: int | None, caster_id: str, chars_est: int,
+                   chars_actual: int | None, kind: str, detail: str = "") -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO credit_usage (session_id, ts, caster_id, chars_est,"
+                " chars_actual, kind, detail) VALUES (?,?,?,?,?,?,?)",
+                (session_id, time.time(), caster_id, int(chars_est),
+                 None if chars_actual is None else int(chars_actual), kind, detail[:200]))
+            self._conn.commit()
+
+    def credit_rows(self, session_id: int | None = None, limit: int = 100) -> list[dict]:
+        with self._lock:
+            if session_id is None:
+                rows = self._conn.execute(
+                    "SELECT * FROM credit_usage ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM credit_usage WHERE session_id=? ORDER BY id DESC LIMIT ?",
+                    (session_id, limit)).fetchall()
+        return [dict(r) for r in rows]
 
     def close(self) -> None:
         with self._lock:

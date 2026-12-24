@@ -95,6 +95,10 @@ class CasterProfile:
     speed: float = 1.0
     pitch: float = 1.0
     voice_id: str = ""                 # provider-specific voice name
+    # ElevenLabs-specific voice + tuning (separate from Edge voice_id) (S2)
+    elevenlabs_voice_id: str = ""
+    elevenlabs_stability: float = 0.5
+    elevenlabs_similarity: float = 0.75
     energy: int = 7                    # 0-10
     humour: int = 3                    # 0-10 (mostly B)
     haryanvi_intensity: int = 1        # 0 off, 1 occasional, 2 frequent (mostly B)
@@ -102,7 +106,9 @@ class CasterProfile:
     def to_dict(self) -> dict:
         return {k: getattr(self, k) for k in
                 ("caster_id", "display_name", "role", "enabled", "muted", "volume",
-                 "speed", "pitch", "voice_id", "energy", "humour", "haryanvi_intensity")}
+                 "speed", "pitch", "voice_id", "elevenlabs_voice_id",
+                 "elevenlabs_stability", "elevenlabs_similarity",
+                 "energy", "humour", "haryanvi_intensity")}
 
 
 def default_casters() -> dict[str, CasterProfile]:
@@ -188,6 +194,12 @@ class AudioSettings:
     piper_voice_path: str = ""         # .onnx voice model (tools/piper or voices/)
     piper_bin: str = ""                # optional piper executable path (auto-detect if empty)
     elevenlabs_model: str = "eleven_multilingual_v2"  # supports Hindi + English
+    # ElevenLabs credit budget (S2): characters ≈ credits on standard
+    # voices. Default 8000 leaves headroom under the ~10k free tier.
+    # Exhaustion NEVER silently overflows: hard stop → Piper fallback.
+    elevenlabs_session_budget: int = 8000
+    elevenlabs_warn_fraction: float = 0.8
+    elevenlabs_cache_enabled: bool = True
     allow_overlap: bool = False        # blueprint: NO overlapping commentary by default
 
 

@@ -44,7 +44,10 @@ zone = [0.35, 0.02, 0.62, 0.16]
 
 [audio]
 master_volume = 0.9
-tts_provider = "null"          # null = simulated (no sound) | windows | edge
+tts_provider = "null"          # null = simulated (no sound) | windows | edge | elevenlabs | piper
+elevenlabs_session_budget = 8000   # estimated chars (≈credits) per session; hard stop par Piper fallback
+elevenlabs_warn_fraction = 0.8
+elevenlabs_cache_enabled = true
 
 [providers]
 llm_provider = "template"      # template = offline brain | groq
