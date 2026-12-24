@@ -185,6 +185,11 @@ class VisionSettings:
     adaptive_sampling: bool = True
     adaptive_min_interval_sec: float = 0.25
     adaptive_max_interval_sec: float = 2.0
+    # S5 spectator signals: enabled framework, but minimap analysis stays
+    # unavailable until a profile calibrates the minimap ROI from real
+    # spectator footage. Camera-switch is a candidate flag only.
+    spectator_vision_enabled: bool = True
+    camera_switch_threshold: float = 0.35
 
     def roi(self, name: str) -> tuple[float, float, float, float]:
         raw = self.rois.get(name) or DEFAULT_ROIS.get(name) or (0.0, 0.0, 1.0, 1.0)

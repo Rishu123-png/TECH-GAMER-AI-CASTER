@@ -384,6 +384,7 @@ class CasterEngine:
             "hud_profile": d.active_profile_name,
             "hud_profiles_count": len(d.profile_store.profiles) + 1,
             "last_activity": round(getattr(d, "last_activity", 0.0), 4),
+            "spectator": getattr(d, "last_spectator", {}),
         }
 
     # -- match lifecycle ---------------------------------------------------------
@@ -810,6 +811,8 @@ class CasterEngine:
             "match_state": self.memory.match_state(),
             "elevenlabs_credits": self.credit_tracker.status(),
             "audio_output": audio_output,
+            "spectator_vision": (self.detector.spectator.status()
+                                 if hasattr(self.detector, "spectator") else {"available": False}),
             "performance": self._performance(),
             "recent_events": list(self._recent_events)[-12:],
             "recent_commentary": list(self._recent_lines)[-12:],

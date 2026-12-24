@@ -89,6 +89,13 @@ class EventDetector:
             getattr(self.s, "hud_profiles", None), fallback_rois=self.rois)
         self.active_profile_name: str | None = None
         self.last_activity: float = 0.0     # last HUD-change magnitude (adaptive sampling signal)
+        # S5: spectator signals (minimap/camera). Lazy import: spectator.py
+        # imports roi helpers from this module.
+        from .spectator import SpectatorVision
+        self.spectator = SpectatorVision(
+            enabled=bool(getattr(self.s, "spectator_vision_enabled", True)),
+            camera_switch_threshold=float(getattr(self.s, "camera_switch_threshold", 0.35)))
+        self.last_spectator: dict = {"available": False, "reason": "not analyzed yet"}
         self._prev_killfeed: bytes | None = None
         self._prev_zone: bytes | None = None
         self._last_player_count: int | None = None
@@ -140,6 +147,11 @@ class EventDetector:
         self._match_start_emitted = False
         self._recent_ocr_reads.clear()
         self.last_activity = 0.0
+        try:
+            self.spectator.reset()
+        except Exception:
+            pass
+        self.last_spectator = {"available": False, "reason": "reset"}
 
     @property
     def ocr_latency_avg_ms(self) -> float:
@@ -254,6 +266,15 @@ class EventDetector:
         zone = roi_bytes(frame, *rois["zone"])
         diff = mean_abs_diff(self._prev_killfeed, killfeed) if self._prev_killfeed is not None else 0.0
         self.last_activity = diff
+        # S5 spectator signals (status-only; no commentary events from
+        # minimap/camera until evaluated on real footage in S6).
+        try:
+            self.last_spectator = self.spectator.analyze(frame, rois, killfeed_diff=diff)
+            mm = self.last_spectator.get("minimap_activity")
+            if mm:
+                self.last_activity = max(self.last_activity, float(mm))
+        except Exception:
+            pass
         diff_fired = diff >= self.s.killfeed_diff_threshold
 
         # --- OCR: read the actual HUD text (names / count / timer / booyah) ---
