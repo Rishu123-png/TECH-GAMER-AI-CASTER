@@ -12,7 +12,7 @@ import time
 from ..logging_setup import get_logger
 from ..memory import EventValidator, MatchMemory
 from ..models import (EMERGENCY_EVENT_TYPES, CommentaryLine, CommentarySettings,
-                      EventType, GameEvent)
+                      EventType, GameEvent, priority_for_event)
 from .providers import LLMProvider
 
 log = get_logger(__name__)
@@ -80,26 +80,44 @@ class CommentaryOrchestrator:
         self._last_generate_ms = gen_ms
         lines = [ln for ln in lines if ln.text.strip()]
 
-        # 5b) Name-safety guard (S1, second wall): applies to every
-        #     provider. Any line naming a player/team outside the verified
-        #     identity set is dropped here — before the audio queue, so it
-        #     can never reach ElevenLabs. Silence beats a wrong name.
+        # 5b+6) Name-safety (S1 second wall) + repetition guards — shared
+        # with the broadcast director via guard_lines().
+        extra = {n for n in (event.player_name, (event.metadata or {}).get("killer")) if n}
+        lines, guard_decision = self.guard_lines(lines, memory, extra_verified=extra)
+        if guard_decision and not lines:
+            self._record(event, [], guard_decision.split(":")[0])
+            return [], guard_decision
+
+        if lines:
+            prio = priority_for_event(et)
+            for ln in lines:
+                ln.priority = prio
+                ln.source_event_ts = event.timestamp
+            self._last_by_type[et.value] = now
+            for ln in lines:
+                memory.add_commentary(ln)
+        self._record(event, lines, "speaking" if lines else "no_lines_generated")
+        return lines, ("speaking" if lines else "no_lines_generated")
+
+    def guard_lines(self, lines: list[CommentaryLine], memory: MatchMemory,
+                    extra_verified=()) -> tuple[list[CommentaryLine], str | None]:
+        """Name-safety (S1 second wall) + repetition guard, shared by
+        event commentary and broadcast-director beats.
+
+        Returns (kept_lines, decision_string_or_None). A non-None second
+        value with empty kept means every line was dropped by that guard
+        (decision strings match decide()'s historical return values).
+        """
+        lines = [ln for ln in lines if ln.text.strip()]
         if getattr(self.settings, "name_guard_enabled", True) and lines:
             from .groq_commentary import filter_lines
-            verified = set(memory.verified_identity_set())
-            if event.player_name:
-                verified.add(event.player_name)
-            if (event.metadata or {}).get("killer"):
-                verified.add(event.metadata["killer"])
+            verified = set(memory.verified_identity_set()) | set(extra_verified)
             lines, rejected = filter_lines(lines, verified)
             for _ln, bad in rejected:
                 log.warning("orchestrator name guard dropped line (unverified %s): %r",
                             bad, _ln.text[:80])
             if not lines:
-                self._record(event, [], "name_guard_rejected")
                 return [], "name_guard_rejected: unverified name in generated line"
-
-        # 6) Repetition guard (token similarity vs recent lines)
         if self.settings.repetition_guard and lines:
             recent = memory.recent_commentary_texts(6)
             kept = []
@@ -110,15 +128,8 @@ class CommentaryOrchestrator:
                 kept.append(ln)
             lines = kept
             if not lines:
-                self._record(event, [], "duplicate_suppressed")
                 return [], "duplicate_suppressed"
-
-        if lines:
-            self._last_by_type[et.value] = now
-            for ln in lines:
-                memory.add_commentary(ln)
-        self._record(event, lines, "speaking" if lines else "no_lines_generated")
-        return lines, ("speaking" if lines else "no_lines_generated")
+        return lines, None
 
     def _record(self, event: GameEvent, lines: list[CommentaryLine], decision: str) -> None:
         self.decisions.append({

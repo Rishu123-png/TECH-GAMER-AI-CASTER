@@ -76,11 +76,42 @@ class CommentaryLine:
     event_type: EventType | None = None
     timestamp: float = field(default_factory=time.time)
     est_duration_sec: float = 2.5
+    # Broadcast priority (continuous-engine milestone): critical|high|
+    # normal|background. Stamped by the orchestrator from the source
+    # event; the audio queue orders/evicts by it (never overlaps).
+    priority: str = "normal"
+    source_event_ts: float | None = None   # originating event timestamp (latency)
+    queued_at: float | None = None         # stamped by AudioMixer.enqueue
 
     def to_dict(self) -> dict:
         return {"speaker": self.speaker, "text": self.text,
                 "event_type": self.event_type.value if self.event_type else None,
-                "timestamp": self.timestamp, "est_duration_sec": round(self.est_duration_sec, 2)}
+                "timestamp": self.timestamp, "est_duration_sec": round(self.est_duration_sec, 2),
+                "priority": self.priority}
+
+
+# Spec priority classes for continuous broadcast:
+# Critical = Booyah, confirmed elimination, match end
+# High = knock, multi-player engagement, final zone
+# Normal = zone/count/feed changes, match start
+# Background = inactivity beats, audience engagement/discussion
+_PRIORITY_BY_EVENT: dict[EventType, str] = {
+    EventType.BOOYAH: "critical",
+    EventType.MATCH_END: "critical",
+    EventType.CONFIRMED_ELIMINATION: "critical",
+    EventType.KNOCK_DOWN: "high",
+    EventType.MULTIPLE_ENGAGEMENTS: "high",
+    EventType.FINAL_ZONE: "high",
+    EventType.SAFE_ZONE_CHANGE: "normal",
+    EventType.PLAYER_COUNT_CHANGE: "normal",
+    EventType.KILL_FEED_CHANGE: "normal",
+    EventType.MATCH_START: "normal",
+    EventType.INACTIVITY: "background",
+}
+
+
+def priority_for_event(event_type: EventType | None) -> str:
+    return _PRIORITY_BY_EVENT.get(event_type, "normal") if event_type else "normal"
 
 
 @dataclass
@@ -134,6 +165,11 @@ class CommentarySettings:
     max_queue: int = 6                 # drop low-priority speech beyond this backlog
     unverified_announcements: bool = False  # blueprint default: OFF, never announce shaky events
     name_guard_enabled: bool = True  # S1: reject any line naming unverified players/teams (never reaches TTS)
+    # Continuous broadcast engine: periodic background beats (strategy /
+    # performance discussion, audience prompts) during quiet play, built
+    # only from verified MatchState. OFF restores legacy behaviour exactly.
+    broadcast_enabled: bool = True
+    background_interval_sec: float = 30.0   # min gap between background beats
 
 
 # Default HUD regions as (x0, y0, x1, y1) fractions of frame width/height.
@@ -231,6 +267,9 @@ class AudioSettings:
     # pipeline. OFF by default: Kokoro Hindi is Devanagari-oriented, but
     # romanized input quality is unverified until a listening test.
     kokoro_roman_hinglish_normalize: bool = False
+    # Bounded priority audio queue (continuous broadcast milestone).
+    queue_max_depth: int = 8           # pending lines cap; lowest priority evicted first
+    stale_after_sec: float = 20.0      # queued normal/background older than this is dropped, never spoken late
     allow_overlap: bool = False        # blueprint: NO overlapping commentary by default
 
 
