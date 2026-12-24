@@ -116,7 +116,23 @@
         <button id="btnCapStop">Stop Capture</button>
         <button id="btnPreviewRefresh">Refresh Frame</button>
       </div>
-      <p class="note">Worker frames ko engine mein pump karta hai — synthetic mode mein kill-feed changes par commentary auto-generates hogi. Real screen/replay yahan server machine par hi chalega (Windows desktop par Direct Capture prefer karo).</p>
+      <p class="note">Worker frames ko engine mein pump karta hai — synthetic mode mein kill-feed changes par commentary auto-generates hogi. Real input: <b>OBS Input</b> card (primary) ya Direct Screen/Replay — sab isi server machine (Windows PC jahan OBS/game hai) par chalte hain.</p>
+    </div>
+
+    <div class="card">
+      <h2>🎬 OBS Input <span class="mut">(primary gameplay — exact source screenshots)</span></h2>
+      <label>Scene <input id="obsScene" list="obsScenes" placeholder="Main — pehle List dabao"></label>
+      <datalist id="obsScenes"></datalist>
+      <label>Source <input id="obsSource" list="obsSources" placeholder="Game Capture"></label>
+      <datalist id="obsSources"></datalist>
+      <label>Format
+        <select id="obsFormat"><option value="png">png (lossless, OCR-best)</option><option value="jpg">jpg (halka)</option></select>
+      </label>
+      <div class="btncol" style="grid-template-columns:1fr 1fr;display:grid;margin-top:8px">
+        <button id="btnObsList">List OBS Scenes / Sources</button>
+        <button id="btnObsCap">▶ Start OBS Capture</button>
+      </div>
+      <div id="obsInputStatus" class="note" style="margin-top:8px">OBS input idle — source verify karke hi frames aayenge; Direct Screen capture ko OBS label kabhi nahi lagta.</div>
     </div>
 
     <div class="card">
@@ -358,6 +374,15 @@ async function refresh(){
   }
   const cap = s.capture||{};
   $('capStats').textContent = cap.running ? `(${cap.source} · ${cap.fps} fps · ${cap.frames_processed} processed)` : '(worker idle)';
+  // OBS input status (scene/source/res/last-frame/acquire)
+  const oi = s.obs_input||{}; const live = oi.live||{};
+  if(oi.running && live.source){
+    $('obsInputStatus').innerHTML = `<span class="ok">● OBS live</span> scene <b>${live.scene||'—'}</b> · source <b>${live.source}</b><br>`+
+      `${live.width||0}×${live.height||0} · ${live.fps_estimate||0} fps · acquire ${live.avg_acquire_ms||0}ms · reconnects ${live.reconnects||0}`+
+      (live.last_error?`<br><span class="warn">${live.last_error}</span>`:'');
+  } else if(oi.configured && (oi.configured.source||oi.configured.scene)){
+    $('obsInputStatus').textContent = `Configured: scene ${oi.configured.scene||'—'} · source ${oi.configured.source||'—'} (capture running nahi hai)`;
+  }
   s.recent_commentary.forEach(l=>{
     const k = l.timestamp+'|'+l.speaker+'|'+l.text;
     if(!spokenKeys.has(k)){
@@ -437,6 +462,21 @@ $('btnRoiSynth').onclick=async()=>{
 
 function refreshPreview(){ $('previewImg').src = '/preview.png?t=' + Date.now(); }
 $('btnCapSynth').onclick=async()=>{ primeBrowserAudio(); await post('/api/capture/start',{mode:'synthetic'}); setTimeout(()=>{ refreshPreview(); refresh(); }, 600); };
+$('btnObsList').onclick=async()=>{
+  const r = await post('/api/obs/list',{});
+  if(!r.connected){ $('obsInputStatus').innerHTML = `<span class="warn">OBS connected nahi (${r.error||'see logs'})</span> — OBS mein WebSocket on karke Connect dabao.`; return; }
+  $('obsScenes').innerHTML = (r.scenes||[]).map(s=>`<option value="${s.name}">`).join('');
+  $('obsSources').innerHTML = (r.inputs||[]).map(i=>`<option value="${i.name}">${i.kind}</option>`).join('');
+  const sc = $('obsScene'); if(!sc.value && r.current_scene) sc.value = r.current_scene;
+  $('obsInputStatus').innerHTML = `<span class="ok">OBS mila</span> — ${r.scenes.length} scenes, ${r.inputs.length} inputs list hue. Exact source chuno phir Start dabao.`;
+  refresh();
+};
+$('btnObsCap').onclick=async()=>{
+  primeBrowserAudio();
+  const r = await post('/api/capture/start',{mode:'obs', scene:$('obsScene').value.trim(), source:$('obsSource').value.trim(), image_format:$('obsFormat').value});
+  if(r.obs_input_error){ $('obsInputStatus').innerHTML = `<span class="warn">${r.obs_input_error}</span>`; }
+  setTimeout(()=>{ refreshPreview(); refresh(); }, 600);
+};
 $('btnCapStop').onclick=async()=>{ await post('/api/capture/stop',{}); refresh(); };
 $('btnPreviewRefresh').onclick=()=>{ refreshPreview(); };
 $('btnObsCheck').onclick=async()=>{

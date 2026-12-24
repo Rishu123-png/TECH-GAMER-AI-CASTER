@@ -131,6 +131,8 @@ def make_handler(engine: CasterEngine):
                 elif self.path == "/api/obs/refresh":
                     engine.maybe_refresh_obs()
                     result = {"obs": engine.obs.status()}
+                elif self.path == "/api/obs/list":
+                    result = engine.obs_listing()
                 elif self.path == "/api/obs/checklist":
                     result = engine.obs_checklist()
                 elif self.path == "/api/ai/key":
@@ -163,6 +165,13 @@ def make_handler(engine: CasterEngine):
                             monitor=int(body.get("monitor", 1)),
                             window_title=body.get("window_title") or None,
                             sample_interval_sec=0.5))
+                    elif mode == "obs":
+                        result = engine.start_obs_capture(
+                            scene=str(body.get("scene", "")),
+                            source=str(body.get("source", "")),
+                            sample_interval_sec=float(body.get("interval_sec", 0.5)),
+                            image_format=str(body.get("image_format", "png")),
+                            width=int(body.get("width", 0)))
                     else:
                         result = engine.start_capture(SyntheticSource(
                             frames_total=100000, killfeed_every=10, sample_interval_sec=0.25))

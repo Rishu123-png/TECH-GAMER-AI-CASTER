@@ -397,6 +397,10 @@ class CasterEngine:
             self.capture_worker = CaptureWorker(self, source)
             status = self.capture_worker.start()
             self._input_status = {"name": f"{source.name} (worker)", "connected": True}
+            try:    # rich per-source facts (OBS scene/source/res/last-frame…)
+                self._input_status["source_status"] = source.status()
+            except Exception:
+                pass
             log.info("live capture started: %s", source.name)
             return {**self.snapshot(), "capture": status}
 
@@ -577,6 +581,78 @@ class CasterEngine:
         return {"obs": st, "audio_inputs": inputs, "steps": steps,
                 "passed_auto": sum(1 for s in steps if s["done"]), "total_auto": 4}
 
+    # -- OBS-first video input -----------------------------------------------------
+    def obs_listing(self) -> dict:
+        """Real OBS scenes/inputs for UI dropdowns (honest when disconnected)."""
+        with self._lock:
+            self.obs.password = self.config.obs_password
+            if not self.obs.connected:
+                return {"connected": False, "scenes": [], "inputs": [],
+                        "error": self.obs.last_error or "not connected — dabao Connect OBS test pehle"}
+            scenes = self.obs.list_scenes()
+            inputs = self.obs.list_inputs()
+            return {"connected": True, "scenes": scenes, "inputs": inputs,
+                    "current_scene": self.obs.current_scene, "error": None}
+
+    def obs_input_status(self) -> dict:
+        """Configured OBS input + live source stats when the worker runs it."""
+        configured = {"scene": self.config.providers.obs_scene,
+                      "source": self.config.providers.obs_source,
+                      "input_mode": self.config.input_mode}
+        cap = self.capture_status()
+        src_st = cap.get("source_status") or {}
+        if cap.get("source") == "obs":
+            return {"configured": configured, "live": src_st,
+                    "running": bool(cap.get("running"))}
+        return {"configured": configured, "live": src_st or None,
+                "running": False}
+
+    def start_obs_capture(self, scene: str = "", source: str = "",
+                          sample_interval_sec: float | None = None,
+                          image_format: str = "png", width: int = 0) -> dict:
+        """Start the OBS screenshot source (primary gameplay input).
+
+        Verifies connection + exact source before starting; failures return
+        a snapshot with ``obs_input_error`` and start nothing — the worker
+        never runs on an unverified source. Direct Capture and Replay stay
+        separate modes and are never relabelled.
+        """
+        from .capture.obs_source import OBSFrameSource
+        with self._lock:
+            scene = (scene or self.config.providers.obs_scene or "").strip()
+            source = (source or self.config.providers.obs_source or "").strip()
+            self.config.providers.obs_scene = scene
+            self.config.providers.obs_source = source
+            self.config.input_mode = "obs"
+            self.obs.password = self.config.obs_password
+            if not self.obs.connected:
+                self.obs.connect()
+            if not self.obs.connected:
+                msg = (f"OBS not connected ({self.obs.last_error or 'unreachable'}) — "
+                       "OBS kholo, WebSocket enable karo, phir Connect dabao")
+                self.last_error = msg
+                log.warning("OBS capture not started: %s", msg)
+                return {**self.snapshot(), "obs_input_error": msg}
+            if self.state != STATE_RUNNING:
+                self.start()
+            interval = (sample_interval_sec if sample_interval_sec is not None
+                        else self.config.vision.sample_interval_sec)
+            src = OBSFrameSource(self.obs, scene_name=scene, source_name=source,
+                                 sample_interval_sec=interval,
+                                 image_format=image_format, width=int(width or 0))
+            try:
+                src._verify()
+            except Exception as exc:
+                msg = f"OBS source not verified: {exc}"
+                self.last_error = msg
+                log.warning("%s", msg)
+                return {**self.snapshot(), "obs_input_error": msg}
+            result = self.start_capture(src)
+            result["obs_input_error"] = None
+            log.info("OBS capture started: scene=%r source=%r interval=%.2fs fmt=%s",
+                     scene, source, interval, src.image_format)
+            return result
+
     def _performance(self) -> dict:
         """Per-stage latency budget (event→audio), honestly partial.
 
@@ -628,6 +704,7 @@ class CasterEngine:
             "input": self._input_status,
             "capture": self.capture_status(),
             "obs": self.obs.status(),
+            "obs_input": self.obs_input_status(),
             "llm_provider": self.orchestrator.provider.name,
             "groq_key_configured": bool(self.config.groq_api_key),
             "ai": self.ai_status(),

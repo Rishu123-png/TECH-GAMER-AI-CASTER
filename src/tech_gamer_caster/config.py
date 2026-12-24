@@ -32,7 +32,7 @@ class AppConfig:
     audio: AudioSettings = field(default_factory=AudioSettings)
     providers: ProviderSettings = field(default_factory=ProviderSettings)
     casters: dict = field(default_factory=default_casters)
-    input_mode: str = "replay"         # screen | obs | replay | synthetic
+    input_mode: str = "obs"            # obs (primary) | screen | replay | synthetic
     replay_path: str = ""
     db_path: str = "data/tech_gamer_caster.db"
     sample_interval_sec: float = 0.5
@@ -131,6 +131,13 @@ class AppConfig:
             f"unverified_announcements = {str(c.unverified_announcements).lower()}",
             "", "[vision]",
             f"confidence_threshold = {v.confidence_threshold}",
+            f'ocr_provider = "{v.ocr_provider}"',
+            f"ocr_name_min_confidence = {v.ocr_name_min_confidence}",
+            f"name_single_frame_confidence = {v.name_single_frame_confidence}",
+            f"name_confirmations = {v.name_confirmations}",
+            f"name_confirm_window_sec = {v.name_confirm_window_sec}",
+            f"feed_repeat_suppress_sec = {v.feed_repeat_suppress_sec}",
+            f"ocr_every_n_frames = {v.ocr_every_n_frames}",
             f"kill_elimination_threshold = {v.kill_elimination_threshold}",
             f"killfeed_diff_threshold = {v.killfeed_diff_threshold}",
             f"event_cooldown_sec = {v.event_cooldown_sec}",
@@ -153,6 +160,8 @@ class AppConfig:
             f"llm_max_retries = {pr.llm_max_retries}",
             f'obs_host = "{pr.obs_host}"',
             f"obs_port = {pr.obs_port}",
+            f'obs_scene = "{pr.obs_scene}"',
+            f'obs_source = "{pr.obs_source}"',
         ]
         for cid, prof in self.casters.items():
             lines += ["", f"[casters.{cid}]",

@@ -184,6 +184,10 @@ class ProviderSettings:
     llm_max_retries: int = 1
     obs_host: str = "127.0.0.1"
     obs_port: int = 4455
+    # OBS-first video input: exact scene + source to screenshot. Empty =
+    # user picks in the UI (dropdowns list real OBS scenes/inputs).
+    obs_scene: str = ""
+    obs_source: str = ""
     # Secrets (Groq API key, OBS password) are NEVER stored in config/DB/logs.
     # They come from environment variables GROQ_API_KEY / OBS_PASSWORD or the
     # OS credential store (keyring) at runtime only.

@@ -4,7 +4,7 @@
 # OBS_PASSWORD (see README "Secrets").
 
 [app]
-input_mode = "replay"          # screen | obs | replay | synthetic
+input_mode = "obs"             # obs (primary) | screen | replay | synthetic
 replay_path = ""
 db_path = "data/tech_gamer_caster.db"
 sample_interval_sec = 0.5
@@ -22,6 +22,12 @@ unverified_announcements = false
 [vision]
 confidence_threshold = 0.70
 ocr_provider = "auto"   # auto=paddle>tesseract>none (names sirf OCR se aate hain)
+ocr_name_min_confidence = 0.50      # isse neeche OCR confidence = naam reject
+name_single_frame_confidence = 0.90 # isse upar = ek read kaafi
+name_confirmations = 2              # beech wale names ko itne frames confirm karein
+name_confirm_window_sec = 4.0
+feed_repeat_suppress_sec = 12.0     # ek feed entry ek hi baar announce
+ocr_every_n_frames = 1              # OCR har Nth sampled frame par
 kill_elimination_threshold = 0.80
 sample_interval_sec = 0.5
 killfeed_diff_threshold = 0.06
@@ -47,6 +53,8 @@ llm_timeout_sec = 8.0
 llm_max_retries = 1
 obs_host = "127.0.0.1"
 obs_port = 4455
+obs_scene = ""    # exact OBS scene name (khali = UI dropdown se chuno)
+obs_source = ""   # exact source name, e.g. "Game Capture"
 
 [casters.A]
 display_name = "Caster A"

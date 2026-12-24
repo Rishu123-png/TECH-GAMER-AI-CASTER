@@ -171,11 +171,26 @@ def cmd_capture(args) -> int:
             engine.close()
             return 2
         source = ReplaySource(args.file, sample_interval_sec=0.5)
-    else:
+    elif args.source == "screen":
         source = ScreenSource(sample_interval_sec=0.5)
+    else:  # obs — primary input; verified inside start_obs_capture
+        source = None
     print(f"CAPTURE WORKER — source={args.source} for ~{args.seconds}s (engine RUNNING)")
     try:
-        engine.start_capture(source)
+        if args.source == "obs":
+            result = engine.start_obs_capture(
+                scene=getattr(args, "obs_scene", ""), source=getattr(args, "obs_source", ""),
+                image_format=getattr(args, "obs_format", "png"),
+                width=getattr(args, "obs_width", 0))
+            if result.get("obs_input_error"):
+                print(f"OBS capture start failed: {result['obs_input_error']}", file=sys.stderr)
+                print("Hint: `obs-list` se exact scene/source dekho.", file=sys.stderr)
+                engine.close()
+                return 2
+            oi = (result.get("obs_input") or {}).get("configured") or {}
+            print(f"OBS INPUT verified — scene={oi.get('scene')!r} source={oi.get('source')!r}")
+        else:
+            engine.start_capture(source)
         deadline = time.time() + args.seconds
         shown = 0
         seen_feed: set[str] = set()
@@ -191,8 +206,10 @@ def cmd_capture(args) -> int:
                     key = f"{e.get('killer')}->{e.get('victim')}:{e.get('action')}:{vr.get('last_ocr_at')}"
                     if key not in seen_feed:
                         seen_feed.add(key)
+                        ocr_bit = (f" ocr={e['ocr_confidence']:.2f}"
+                                   if isinstance(e.get("ocr_confidence"), (int, float)) else "")
                         print(f"[READ] {e.get('killer') or '?'} -> {e.get('victim') or '?'} "
-                              f"({e.get('action')}, conf {e.get('confidence')})  raw: {e.get('raw', '')[:70]}")
+                              f"({e.get('action')}, conf {e.get('confidence')}{ocr_bit})  raw: {e.get('raw', '')[:70]}")
             if not engine.capture_status().get("running"):
                 break
             time.sleep(0.2)
@@ -207,6 +224,35 @@ def cmd_capture(args) -> int:
         engine.end_match()
         engine.close()
     return 0
+
+
+def cmd_obs_list(args) -> int:
+    """Connect to OBS, print real scenes/inputs (the OBS-first pick-list)."""
+    engine = _engine(args)
+    try:
+        engine.test_obs_connection()
+        listing = engine.obs_listing()
+        if not listing.get("connected"):
+            print(f"OBS NOT connected — {listing.get('error')}")
+            print("Check: OBS running? Tools → WebSocket Server Settings → Enable (port 4455).")
+            return 2
+        print(f"OBS connected. Current program scene: {listing.get('current_scene')}")
+        print("Scenes:")
+        for s in listing.get("scenes") or []:
+            print(f"  - {s.get('name')}")
+        print("Inputs (exact source names for OBS capture):")
+        for i in listing.get("inputs") or []:
+            print(f"  - {i.get('name')}  [{i.get('kind')}]")
+        scene = getattr(args, "scene", "") or (listing.get("current_scene") or "")
+        if scene:
+            items = engine.obs.list_scene_items(scene)
+            print(f"Items on scene {scene!r}:")
+            for it in items:
+                print(f"  - {it.get('source_name')}  [{it.get('kind')}]"
+                      + ("" if it.get("visible") else "  (hidden/disabled)"))
+        return 0
+    finally:
+        engine.close()
 
 
 def cmd_groq_test(args) -> int:
@@ -333,12 +379,20 @@ def build_parser() -> argparse.ArgumentParser:
     gt.add_argument("--out", default=None, help="write JSON report to this path")
     gt.set_defaults(func=cmd_groq_test)
 
-    cap = sub.add_parser("capture", help="run live capture worker on a source (synthetic/replay/screen)")
-    cap.add_argument("--source", default="synthetic", choices=["synthetic", "replay", "screen"])
+    cap = sub.add_parser("capture", help="run live capture worker on a source (obs/screen/replay/synthetic)")
+    cap.add_argument("--source", default="obs", choices=["obs", "synthetic", "replay", "screen"])
     cap.add_argument("--file", default=None, help="replay video path (for --source replay)")
+    cap.add_argument("--obs-scene", default="", help="OBS scene name (for --source obs; empty = config/current)")
+    cap.add_argument("--obs-source", default="", help="exact OBS source name, e.g. 'Game Capture'")
+    cap.add_argument("--obs-format", default="png", choices=["png", "jpg"])
+    cap.add_argument("--obs-width", type=int, default=0, help="screenshot width cap (0 = native)")
     cap.add_argument("--seconds", type=float, default=10.0)
     cap.add_argument("--frames", type=int, default=200)
     cap.set_defaults(func=cmd_capture)
+
+    ol = sub.add_parser("obs-list", help="connect to OBS and list scenes/inputs (+items of --scene)")
+    ol.add_argument("--scene", default="", help="also list items on this scene")
+    ol.set_defaults(func=cmd_obs_list)
 
     ap = sub.add_parser("ai-providers", help="list AI presets + test key recognition")
     ap.add_argument("--sample-key", default=None, help="demo: is key prefix ko recognize karke dikhao")

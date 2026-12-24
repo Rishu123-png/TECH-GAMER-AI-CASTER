@@ -48,7 +48,7 @@ class InputPage(QWidget):
 
         frame, lay = _card("Gameplay Input — Direct Capture / OBS / Replay")
         form = QFormLayout()
-        self.mode = QComboBox(); self.mode.addItems(["replay", "screen", "obs", "synthetic"])
+        self.mode = QComboBox(); self.mode.addItems(["obs", "screen", "replay", "synthetic"])
         self.mode.setCurrentText(engine.config.input_mode)
         self.replay_path = QLineEdit(engine.config.replay_path)
         self.interval = QSpinBox(); self.interval.setRange(1, 20); self.interval.setSuffix(" ×0.1s")
@@ -61,7 +61,23 @@ class InputPage(QWidget):
         self.window_edit = QLineEdit()
         self.window_edit.setPlaceholderText("game window title contains… (khali = poori screen/monitor)")
         form.addRow("Game window title (screen mode)", self.window_edit)
+        # OBS-first input: exact scene + source (editable combos filled from real OBS)
+        self.obs_scene = QComboBox(); self.obs_scene.setEditable(True)
+        self.obs_scene.setCurrentText(engine.config.providers.obs_scene)
+        form.addRow("OBS scene (obs mode)", self.obs_scene)
+        self.obs_source = QComboBox(); self.obs_source.setEditable(True)
+        self.obs_source.setCurrentText(engine.config.providers.obs_source)
+        form.addRow("OBS source — exact name (obs mode)", self.obs_source)
+        self.obs_format = QComboBox(); self.obs_format.addItems(["png", "jpg"])
+        form.addRow("OBS screenshot format", self.obs_format)
         lay.addLayout(form)
+        obs_btns = QHBoxLayout()
+        self.btn_obs_list = QPushButton("List OBS scenes / sources")
+        self.btn_obs_list.clicked.connect(self._list_obs)
+        obs_btns.addWidget(self.btn_obs_list)
+        self.obs_live_label = QLabel("OBS live stats: —")
+        obs_btns.addWidget(self.obs_live_label)
+        lay.addLayout(obs_btns)
         self.preview = QLabel("Preview: no source connected.\nRehearsal path: Replay mode with a recorded match video (.vision extra), "
                               "ya CLI: python -m tech_gamer_caster replay --file match.mp4")
         self.preview.setMinimumHeight(90)
@@ -137,11 +153,33 @@ class InputPage(QWidget):
                                       "Window/display selection + live preview arrive with the capture worker (M2).")
         elif mode == "obs":
             self.engine.set_input_status({"name": "obs", "connected": self.engine.obs.connected})
-            self.status_label.setText("OBS mode: game/OBS preview window ko Direct Capture se dekho; "
-                                      "control + audio routing OBS Integration page par.")
+            self._list_obs()   # connects + fills scene/source combos from real OBS
         else:
             self.engine.set_input_status({"name": "synthetic (SIMULATION)", "connected": True})
             self.status_label.setText("Synthetic rehearsal feed connected (labelled simulation).")
+
+    def _list_obs(self):
+        """Connect to OBS and fill scene/source combos with REAL names."""
+        self.engine.test_obs_connection()
+        listing = self.engine.obs_listing()
+        if not listing.get("connected"):
+            self.status_label.setText(
+                f"OBS connected nahi ({listing.get('error')}) — OBS kholo, "
+                "Tools → WebSocket Server Settings on karo, phir dobara Connect dabao.")
+            return
+        cur_scene = self.obs_scene.currentText()
+        self.obs_scene.clear()
+        for s in listing.get("scenes") or []:
+            self.obs_scene.addItem(s.get("name", ""))
+        self.obs_scene.setCurrentText(cur_scene or (listing.get("current_scene") or ""))
+        cur_src = self.obs_source.currentText()
+        self.obs_source.clear()
+        for i in listing.get("inputs") or []:
+            self.obs_source.addItem(i.get("name", ""))
+        self.obs_source.setCurrentText(cur_src)
+        self.status_label.setText(
+            f"OBS mila: {len(listing.get('scenes') or [])} scenes, "
+            f"{len(listing.get('inputs') or [])} sources. Exact source chuno, phir Start Capture.")
 
     def _synthetic(self):
         from ..capture.screen import SyntheticSource
@@ -170,6 +208,18 @@ class InputPage(QWidget):
             source = ScreenSource(monitor=self.monitor_spin.value(),
                                   window_title=self.window_edit.text().strip() or None,
                                   sample_interval_sec=self.interval.value() / 10)
+        elif mode == "obs":
+            result = self.engine.start_obs_capture(
+                scene=self.obs_scene.currentText().strip(),
+                source=self.obs_source.currentText().strip(),
+                sample_interval_sec=self.interval.value() / 10,
+                image_format=self.obs_format.currentText())
+            err = result.get("obs_input_error")
+            if err:
+                self.status_label.setText(f"OBS capture nahi shuru hua: {err}")
+            else:
+                self.status_label.setText("OBS capture chal raha hai — preview + Vision Readout dekho")
+            return
         else:
             source = SyntheticSource(frames_total=100000, killfeed_every=10, sample_interval_sec=0.2)
         self.engine.start_capture(source)
@@ -191,6 +241,13 @@ class InputPage(QWidget):
                 Qt.KeepAspectRatio, Qt.SmoothTransformation)
             self.preview_img.setPixmap(pix)
         cap = self.engine.capture_status()
+        oi = self.engine.obs_input_status()
+        live = oi.get("live") or {}
+        if oi.get("running") and live.get("source"):
+            self.obs_live_label.setText(
+                f"OBS live: {live.get('scene') or '—'} / {live.get('source')} · "
+                f"{live.get('width')}×{live.get('height')} · {live.get('fps_estimate')} fps · "
+                f"last frame {live.get('last_frame_at')} · acquire {live.get('avg_acquire_ms')}ms")
         if cap.get("running") or cap.get("frames_seen"):
             self.cap_stats.setText(
                 f"worker: {cap.get('state')} · {cap.get('source')} · {cap.get('fps')} fps · "
