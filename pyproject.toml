@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tech-gamer-ai-caster"
+version = "0.1.0"
+description = "TECH GAMER AI CASTER - Free Fire dual-AI Hinglish commentary assistant for OBS/Kick (Windows desktop app)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "TECH GAMER" }]
+dependencies = []
+
+[project.optional-dependencies]
+desktop = ["PySide6>=6.5"]
+vision = ["opencv-python>=4.8", "mss>=9.0", "Pillow>=10.0", "numpy>=1.26"]
+ocr = ["paddleocr>=2.7"]
+tts = ["edge-tts>=6.1"]
+audio = ["sounddevice>=0.4.6"]
+obs = ["websockets>=12.0"]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+tech-gamer-caster = "tech_gamer_caster.cli:main"
+tgac-desktop = "tech_gamer_caster.desktop.main_window:main"
+tgac-web = "tech_gamer_caster.web.server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

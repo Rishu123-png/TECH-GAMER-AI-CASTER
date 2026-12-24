@@ -1,0 +1,141 @@
+"""Domain models: events, commentary lines, caster profiles, settings.
+
+Design rule from the blueprint: a player/team name may only ever be
+announced when it was actually read from the game (``player_name`` set
+by OCR with evidence). Everything else stays generic — the system
+must never invent a name, kill or event.
+"""
+from __future__ import annotations
+
+import time
+import uuid
+from dataclasses import dataclass, field
+from enum import Enum
+
+
+class EventType(str, Enum):
+    MATCH_START = "match_start"
+    KILL_FEED_CHANGE = "kill_feed_change"
+    CONFIRMED_ELIMINATION = "confirmed_elimination"
+    MULTIPLE_ENGAGEMENTS = "multiple_engagements"
+    SAFE_ZONE_CHANGE = "safe_zone_change"
+    PLAYER_COUNT_CHANGE = "player_count_change"
+    FINAL_ZONE = "final_zone"
+    BOOYAH = "booyah"
+    MATCH_END = "match_end"
+    INACTIVITY = "inactivity"
+
+
+# Events that are allowed to bypass cooldowns / silence rules.
+EMERGENCY_EVENT_TYPES = {EventType.BOOYAH, EventType.MATCH_END, EventType.MATCH_START}
+
+
+@dataclass
+class GameEvent:
+    type: EventType
+    confidence: float = 0.0            # 0.0 - 1.0
+    evidence: str = ""                 # human-readable visual evidence
+    player_name: str | None = None     # ONLY if OCR-read with confidence
+    team_name: str | None = None
+    player_count: int | None = None
+    timestamp: float = field(default_factory=time.time)
+    metadata: dict = field(default_factory=dict)
+    id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
+    source: str = "vision"             # vision | simulation | manual
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id, "type": self.type.value, "confidence": round(self.confidence, 3),
+            "evidence": self.evidence, "player_name": self.player_name,
+            "team_name": self.team_name, "player_count": self.player_count,
+            "timestamp": self.timestamp, "source": self.source, "metadata": self.metadata,
+        }
+
+
+@dataclass
+class CommentaryLine:
+    speaker: str                       # "A" or "B"
+    text: str
+    event_type: EventType | None = None
+    timestamp: float = field(default_factory=time.time)
+    est_duration_sec: float = 2.5
+
+    def to_dict(self) -> dict:
+        return {"speaker": self.speaker, "text": self.text,
+                "event_type": self.event_type.value if self.event_type else None,
+                "timestamp": self.timestamp, "est_duration_sec": round(self.est_duration_sec, 2)}
+
+
+@dataclass
+class CasterProfile:
+    """One commentator. A = play-by-play, B = analyst + humour."""
+    caster_id: str                     # "A" | "B"
+    display_name: str
+    role: str
+    enabled: bool = True
+    muted: bool = False
+    volume: float = 0.9                # 0.0 - 1.0
+    speed: float = 1.0
+    pitch: float = 1.0
+    voice_id: str = ""                 # provider-specific voice name
+    energy: int = 7                    # 0-10
+    humour: int = 3                    # 0-10 (mostly B)
+    haryanvi_intensity: int = 1        # 0 off, 1 occasional, 2 frequent (mostly B)
+
+    def to_dict(self) -> dict:
+        return {k: getattr(self, k) for k in
+                ("caster_id", "display_name", "role", "enabled", "muted", "volume",
+                 "speed", "pitch", "voice_id", "energy", "humour", "haryanvi_intensity")}
+
+
+def default_casters() -> dict[str, CasterProfile]:
+    return {
+        "A": CasterProfile(caster_id="A", display_name="Caster A", role="Play-by-Play",
+                           voice_id="hi-IN-MadhuNeural", energy=8, humour=3, haryanvi_intensity=0),
+        "B": CasterProfile(caster_id="B", display_name="Caster B", role="Analyst + Entertainer",
+                           voice_id="hi-IN-SwaraNeural", energy=6, humour=7, haryanvi_intensity=1),
+    }
+
+
+@dataclass
+class CommentarySettings:
+    language: str = "hinglish"         # hinglish | hindi | english
+    style: str = "professional_energetic"
+    dialogue_length: str = "short_medium"   # short | short_medium | medium | long
+    cooldown_sec: float = 6.0          # min gap between commentaries on same event type
+    silence_tolerance_sec: float = 45.0     # idle this long before an inactivity line is allowed
+    repetition_guard: bool = True
+    max_queue: int = 6                 # drop low-priority speech beyond this backlog
+    unverified_announcements: bool = False  # blueprint default: OFF, never announce shaky events
+
+
+@dataclass
+class VisionSettings:
+    confidence_threshold: float = 0.70  # min confidence to announce
+    kill_elimination_threshold: float = 0.80
+    sample_interval_sec: float = 0.5
+    killfeed_diff_threshold: float = 0.06   # ROI mean-diff ratio that counts as a change
+    event_cooldown_sec: float = 4.0         # duplicate-event suppression window
+    multi_engagement_window_sec: float = 20.0
+    multi_engagement_count: int = 3
+
+
+@dataclass
+class AudioSettings:
+    master_volume: float = 0.9
+    emergency_muted: bool = False
+    tts_provider: str = "null"         # null (simulated) | windows | edge
+    allow_overlap: bool = False        # blueprint: NO overlapping commentary by default
+
+
+@dataclass
+class ProviderSettings:
+    llm_provider: str = "template"     # template (offline) | groq
+    llm_model: str = "llama-3.3-70b-versatile"
+    llm_timeout_sec: float = 8.0
+    llm_max_retries: int = 1
+    obs_host: str = "127.0.0.1"
+    obs_port: int = 4455
+    # Secrets (Groq API key, OBS password) are NEVER stored in config/DB/logs.
+    # They come from environment variables GROQ_API_KEY / OBS_PASSWORD or the
+    # OS credential store (keyring) at runtime only.

@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TECH GAMER AI CASTER — Broadcast Control Panel</title>
+<style>
+  :root{--bg:#070b14;--panel:#0d1424;--panel2:#111a30;--line:#1e2b47;--txt:#e8eefc;--mut:#8fa3c8;
+        --acc:#ff8a00;--acc2:#00d4ff;--ok:#2ee59d;--warn:#ffb020;--bad:#ff4d6d;--a:#00d4ff;--b:#ff8a00}
+  *{box-sizing:border-box} body{margin:0;font-family:Segoe UI,system-ui,Arial,sans-serif;background:
+    radial-gradient(1100px 500px at 15% -10%,#16264d 0%,transparent 60%),radial-gradient(900px 450px at 90% -5%,#3a1d00 0%,transparent 55%),var(--bg);color:var(--txt)}
+  header{display:flex;align-items:center;gap:16px;padding:16px 22px;border-bottom:1px solid var(--line);background:rgba(10,16,30,.85);position:sticky;top:0;z-index:5;backdrop-filter:blur(8px)}
+  .logo{width:44px;height:44px;border-radius:12px;background:linear-gradient(135deg,var(--acc),#ff3d00);display:grid;place-items:center;font-weight:900;font-size:20px;color:#140a00;box-shadow:0 6px 22px rgba(255,138,0,.35)}
+  h1{font-size:19px;margin:0;letter-spacing:.6px} h1 span{color:var(--acc)}
+  .sub{color:var(--mut);font-size:12px}
+  .pill{margin-left:auto;padding:7px 14px;border-radius:999px;font-weight:800;font-size:12px;letter-spacing:1px;border:1px solid var(--line);background:var(--panel2)}
+  .pill.ready{color:var(--ok);border-color:#14532d}.pill.running{color:#06281a;background:var(--ok);border-color:var(--ok)}
+  .pill.paused{color:var(--warn)}.pill.stopped{color:var(--mut)}.pill.error{color:var(--bad)}
+  main{display:grid;grid-template-columns:250px 1fr 340px;gap:16px;padding:16px 22px;max-width:1600px;margin:0 auto}
+  @media(max-width:1100px){main{grid-template-columns:1fr}}
+  .card{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin-bottom:16px}
+  .card h2{font-size:12px;letter-spacing:1.6px;color:var(--mut);margin:0 0 12px;text-transform:uppercase}
+  .stat{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px dashed #1a2742;font-size:13px}
+  .stat:last-child{border-bottom:0}.stat b{font-weight:700}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}.mut{color:var(--mut)}
+  button{cursor:pointer;border:1px solid var(--line);background:#16233f;color:var(--txt);border-radius:10px;padding:9px 12px;font-weight:700;font-size:13px;width:100%;text-align:left}
+  button:hover{border-color:var(--acc2)} button.primary{background:linear-gradient(135deg,var(--acc),#ff5e00);color:#180b00;border-color:transparent}
+  button.danger{background:#3a0d1c;border-color:#7a1230;color:#ffb9c8} button:disabled{opacity:.45;cursor:not-allowed}
+  .btncol{display:grid;gap:8px}
+  .feed{display:flex;flex-direction:column;gap:10px;max-height:52vh;overflow:auto}
+  .line{border-radius:12px;padding:11px 13px;border:1px solid var(--line);background:#0a1222}
+  .line.A{border-left:4px solid var(--a)} .line.B{border-left:4px solid var(--b)}
+  .tag{display:inline-block;font-size:10px;font-weight:900;letter-spacing:1px;padding:3px 8px;border-radius:999px;margin-bottom:6px}
+  .tag.A{background:#003a4d;color:var(--a)} .tag.B{background:#4d2a00;color:var(--b)}
+  .line p{margin:0;font-size:14px;line-height:1.5}
+  .ev{font-size:12px;padding:6px 0;border-bottom:1px dashed #1a2742}.ev:last-child{border:0}
+  .sim{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .sim button{text-align:center;font-size:12px}
+  input[type=range]{width:100%} input[type=text],input[type=number]{width:100%;background:#0a1222;border:1px solid var(--line);color:var(--txt);border-radius:9px;padding:8px 10px;margin:4px 0 8px}
+  .caster{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px dashed #1a2742;font-size:13px}
+  .switchRow{display:flex;gap:8px}.switchRow button{text-align:center;padding:6px 8px}
+  .note{font-size:11.5px;color:var(--mut);line-height:1.5}
+  .warnbox{border:1px solid #6b4a00;background:#2b1f00;color:#ffd88a;border-radius:12px;padding:10px 12px;font-size:12px;margin-bottom:16px}
+  .meter{height:8px;border-radius:99px;background:#0a1222;overflow:hidden}.meter>i{display:block;height:100%;background:linear-gradient(90deg,var(--ok),var(--warn),var(--bad));width:0%}
+  nav{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:4px}
+  nav button{width:auto;text-align:center}
+  .mono{font-family:Consolas,monospace;font-size:11.5px}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">TG</div>
+  <div>
+    <h1>TECH GAMER <span>AI CASTER</span></h1>
+    <div class="sub">Free Fire · Dual AI Commentators · Hinglish · OBS → Kick broadcast assistant</div>
+  </div>
+  <div class="pill" id="statePill">CONNECTING…</div>
+</header>
+
+<div style="max-width:1600px;margin:14px auto 0;padding:0 22px">
+  <div class="warnbox"><b>WEB REHEARSAL DASHBOARD.</b> Ye preview usi engine ko chalata hai jo Windows PySide6 desktop app chalata hai.
+  Yahan event buttons <b>SIMULATION</b> hain (koi real gameplay nahi), voice <b>SIMULATED</b> hai jab tak TTS provider Windows/Edge set na ho.
+  Live tournament se pehle yahi panel recorded replay + private OBS recording se verify hoga.</div>
+</div>
+
+<main>
+  <!-- LEFT: system status + controls -->
+  <section>
+    <div class="card">
+      <h2>System Status</h2>
+      <div class="stat"><span class="mut">Game Input</span><b id="stInput">—</b></div>
+      <div class="stat"><span class="mut">OBS</span><b id="stObs">—</b></div>
+      <div class="stat"><span class="mut">AI Brain</span><b id="stLlm">—</b></div>
+      <div class="stat"><span class="mut">Groq Key</span><b id="stKey">—</b></div>
+      <div class="stat"><span class="mut">Audio Output</span><b id="stAudio">—</b></div>
+      <div class="stat"><span class="mut">Match Phase</span><b id="stPhase">—</b></div>
+      <div class="stat"><span class="mut">Session Time</span><b id="stTime">—</b></div>
+      <div class="stat"><span class="mut">Queue / Speaking</span><b id="stQueue">—</b></div>
+      <div style="margin-top:10px"><div class="meter"><i id="meterFill"></i></div>
+      <div class="note" id="meterNote" style="margin-top:6px">Audio queue meter</div></div>
+    </div>
+
+    <div class="card">
+      <h2>Broadcast Controls</h2>
+      <div class="btncol">
+        <button class="primary" id="btnStart">▶ START COMMENTARY</button>
+        <button id="btnPause">⏸ PAUSE</button>
+        <button id="btnResume">⏵ RESUME</button>
+        <button id="btnStop">⏹ STOP SESSION</button>
+        <button class="danger" id="btnEmergency">🚨 EMERGENCY MUTE</button>
+        <button id="btnClearEmergency">Clear Emergency Mute</button>
+        <button id="btnTestA">🔊 Test Voice — Caster A</button>
+        <button id="btnTestB">🔊 Test Voice — Caster B</button>
+        <button id="btnObs">Test OBS Connection</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Master Volume <span class="mut" id="volVal"></span></h2>
+      <input type="range" id="masterVol" min="0" max="100" value="90">
+      <div id="casterRows"></div>
+    </div>
+  </section>
+
+  <!-- CENTER: live commentary + rehearsal -->
+  <section>
+    <div class="card">
+      <h2>🎙 Live Commentary <span class="mut" id="commCount"></span></h2>
+      <div class="feed" id="feed"><div class="note">Commentary will appear here after the match starts. Rehearsal ke liye neeche SIMULATE EVENT dabao.</div></div>
+    </div>
+
+    <div class="card">
+      <h2>🧪 Rehearsal — Simulate Verified Events <span class="mut">(simulation, not live gameplay)</span></h2>
+      <div class="sim">
+        <button data-sim="match_start">Match Start</button>
+        <button data-sim="kill_feed_change">Kill Feed Change</button>
+        <button data-sim="confirmed_elimination">Confirmed Elimination</button>
+        <button data-sim="multiple_engagements">Multiple Engagements</button>
+        <button data-sim="safe_zone_change">Zone Change</button>
+        <button data-sim="final_zone">Final Zone</button>
+        <button data-sim="booyah">BOOYAH 🏆</button>
+        <button data-sim="match_end">Match End</button>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">
+        <div><label class="note">Players remaining (player_count_change)</label>
+          <input type="number" id="simCount" value="18" min="1" max="100"></div>
+        <div><label class="note">Low-confidence test (0.40 → suppressed)</label>
+          <button id="btnLowConf" style="margin-top:14px">Fire Uncertain Kill (0.40)</button></div>
+      </div>
+      <p class="note">Low-confidence event ko commentary mein announce <b>nahi</b> hona chahiye — yahi safety rule hai.
+      Player name sirf tab, jab OCR ne actually padha ho; simulation mein naam invent nahi hota.</p>
+    </div>
+
+    <div class="card">
+      <h2>Match Control</h2>
+      <input type="text" id="tourName" value="TECH GAMER Tournament" placeholder="Tournament name">
+      <input type="text" id="matchName" value="Match 1" placeholder="Match name">
+      <div class="btncol" style="grid-template-columns:1fr 1fr;display:grid">
+        <button class="primary" id="btnMatchStart">Start New Match</button>
+        <button id="btnMatchEnd">End Match &amp; Save</button>
+      </div>
+      <p class="note" id="matchNote">Naya match = fresh memory. Purani match ki commentary nayi match mein mix nahi hogi.</p>
+    </div>
+  </section>
+
+  <!-- RIGHT: events, decisions, history -->
+  <section>
+    <div class="card">
+      <h2>Detected Events <span class="mut" id="evCount"></span></h2>
+      <div id="events"><div class="note">No events yet.</div></div>
+    </div>
+    <div class="card">
+      <h2>Orchestrator Decisions</h2>
+      <div id="decisions" class="mono"><div class="note">—</div></div>
+    </div>
+    <div class="card">
+      <h2>Match History (SQLite)</h2>
+      <div id="history"><div class="note">Loading…</div></div>
+      <p class="note">Avg latency: <b id="latVal">—</b> ms · Uncertain events suppressed: <b id="uncVal">—</b></p>
+    </div>
+    <div class="card">
+      <h2>How Live Mode Works</h2>
+      <p class="note">1) Windows laptop par desktop app chalao.<br>2) Input Manager mein Direct Capture (screen/window) ya OBS mode choose karo.<br>
+      3) OBS WebSocket connect karke audio routing verify karo (OBS recording test).<br>4) Groq key chahiye toh environment variable <span class="mono">GROQ_API_KEY</span> set karo — code/config mein kabhi nahi.<br>
+      5) Recorded match replay se rehearsal karke thresholds fix karo, phir Kick stream.</p>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+async function api(path, body){
+  const r = await fetch(path, body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {});
+  return r.json();
+}
+async function post(path, body){ try{ return await api(path, body); }catch(e){ console.warn(e); } }
+function fmtTime(sec){ if(sec==null) return '—'; const m=Math.floor(sec/60), s=Math.floor(sec%60); return m+':'+String(s).padStart(2,'0'); }
+
+async function refresh(){
+  let s; try{ s = await api('/api/status'); }catch(e){ $('statePill').textContent='OFFLINE'; return; }
+  const pill = $('statePill');
+  pill.textContent = s.state + (s.audio.emergency_muted ? ' · EMERGENCY MUTED' : '');
+  pill.className = 'pill ' + s.state.toLowerCase();
+
+  $('stInput').innerHTML = `<span class="${s.input.connected?'ok':'warn'}">${s.input.connected?'Connected':'Not connected'}</span> <span class="mut">${s.input.name||''}</span>`;
+  $('stObs').innerHTML = s.obs.connected ? `<span class="ok">Connected</span> <span class="mut">${s.obs.current_scene||''}</span>` : `<span class="mut">Disconnected</span>`;
+  $('stLlm').textContent = s.llm_provider;
+  $('stKey').innerHTML = s.groq_key_configured ? '<span class="ok">Configured</span>' : '<span class="mut">Not set (template brain active)</span>';
+  $('stAudio').innerHTML = s.audio.tts_simulated ? '<span class="warn">SIMULATED voice</span>' : `<span class="ok">${s.audio.tts_provider}</span>`;
+  $('stPhase').textContent = (s.memory.phase||'lobby') + (s.memory.player_count?` · ${s.memory.player_count} alive`:'');
+  $('stTime').textContent = fmtTime(s.elapsed_sec);
+  $('stQueue').textContent = `${s.audio.queue_depth} queued · ${s.audio.speaking?('SPEAKING '+s.audio.speaking_speaker):'idle'}`;
+  $('meterFill').style.width = Math.min(100, s.audio.queue_depth*14 + (s.audio.speaking?45:0)) + '%';
+  $('meterNote').textContent = `TTS queue meter · spoken so far: ${s.audio.spoken_count} · no-overlap mode ON`;
+  $('volVal').textContent = Math.round((s.audio.master_volume||0)*100)+'%';
+  if(document.activeElement !== $('masterVol')) $('masterVol').value = Math.round((s.audio.master_volume||0)*100);
+  $('commCount').textContent = `— ${s.memory.commentary} lines (A:${s.memory.a_lines} · B:${s.memory.b_lines})`;
+  $('evCount').textContent = `— ${s.memory.events} confirmed`;
+  $('latVal').textContent = s.avg_latency_ms; $('uncVal').textContent = s.uncertain_events;
+
+  // casters
+  const rows = $('casterRows'); rows.innerHTML='';
+  for(const id of ['A','B']){
+    const c = s.casters[id]; if(!c) continue;
+    const div = document.createElement('div'); div.className='caster';
+    div.innerHTML = `<div><b style="color:${id==='A'?'var(--a)':'var(--b)'}">Caster ${id}</b> <span class="mut">${c.display_name} · ${c.role}</span><br>
+      <span class="note">${c.enabled?(c.muted?'<span class="bad">MUTED</span>':'<span class="ok">READY</span>'):'<span class="mut">DISABLED</span>'} · vol ${Math.round(c.volume*100)}% · ${c.voice_id||''}</span></div>
+      <div class="switchRow">
+        <button data-caster="${id}" data-field="enabled" style="width:auto">${c.enabled?'ON':'OFF'}</button>
+        <button data-caster="${id}" data-field="muted" style="width:auto">${c.muted?'Unmute':'Mute'}</button>
+        <button data-caster="${id}" data-test="1" style="width:auto">Test</button>
+      </div>`;
+    rows.appendChild(div);
+  }
+  rows.querySelectorAll('button').forEach(b=>b.onclick=async()=>{
+    const id=b.dataset.caster;
+    if(b.dataset.test){ await post('/api/control',{action:'test_audio',caster:id}); }
+    else if(b.dataset.field==='enabled'){ const cur=s.casters[id].enabled; await post('/api/caster',{caster_id:id,enabled:!cur}); }
+    else { const cur=s.casters[id].muted; await post('/api/caster',{caster_id:id,muted:!cur}); }
+    refresh();
+  });
+
+  // feed
+  const feed=$('feed');
+  if(s.recent_commentary.length){
+    feed.innerHTML = s.recent_commentary.slice().reverse().map(l=>
+      `<div class="line ${l.speaker}"><span class="tag ${l.speaker}">CASTER ${l.speaker}</span><p>${l.text}</p></div>`).join('');
+  }
+  // events
+  const evs = s.recent_events.slice().reverse();
+  $('events').innerHTML = evs.length ? evs.map(e=>
+    `<div class="ev"><b>${e.type.replaceAll('_',' ')}</b> <span class="mut">conf ${e.confidence}</span> ${e.accepted?'<span class="ok">accepted</span>':'<span class="warn">'+e.reason+'</span>'}<br><span class="mut">${e.evidence} · ${e.source}</span></div>`).join('')
+    : '<div class="note">No events yet.</div>';
+  // decisions
+  const decs = s.decisions.slice().reverse();
+  $('decisions').innerHTML = decs.length ? decs.map(d=>`<div>${d.event_type} → <b>${d.decision}</b> (${d.lines.length} lines)</div>`).join('') : '<div class="note">—</div>';
+  // history
+  const hist = s.history||[];
+  $('history').innerHTML = hist.length ? hist.map(h=>`<div class="ev"><b>${h.tournament_name||'TECH GAMER'}</b> · #${h.match_number||''} ${h.status}<br><span class="mut">${h.total_events} events · ${h.total_commentary} lines (A${h.caster_a_lines}/B${h.caster_b_lines}) · avg ${Math.round(h.avg_latency_ms||0)}ms</span></div>`).join('') : '<div class="note">No saved sessions yet.</div>';
+}
+
+$('btnStart').onclick=()=>post('/api/control',{action:'start'}).then(refresh);
+$('btnPause').onclick=()=>post('/api/control',{action:'pause'}).then(refresh);
+$('btnResume').onclick=()=>post('/api/control',{action:'resume'}).then(refresh);
+$('btnStop').onclick=()=>post('/api/control',{action:'stop'}).then(refresh);
+$('btnEmergency').onclick=()=>post('/api/control',{action:'emergency'}).then(()=>setTimeout(refresh,150));
+$('btnClearEmergency').onclick=()=>post('/api/control',{action:'clear_emergency'}).then(refresh);
+$('btnTestA').onclick=()=>post('/api/control',{action:'test_audio',caster:'A'}).then(()=>setTimeout(refresh,300));
+$('btnTestB').onclick=()=>post('/api/control',{action:'test_audio',caster:'B'}).then(()=>setTimeout(refresh,300));
+$('btnObs').onclick=async()=>{ const r=await post('/api/obs/test',{}); alert('OBS: '+(r.obs&&r.obs.connected?'Connected — scene: '+(r.obs.current_scene||'?'):'Not connected ('+((r.obs&&r.obs.last_error)||'see logs')+')\nDesktop app par OBS WebSocket enable karke dobara test karo.')); refresh(); };
+$('masterVol').onchange=e=>post('/api/volume',{value:e.target.value/100}).then(refresh);
+$('btnMatchStart').onclick=()=>post('/api/match',{action:'start',tournament:$('tourName').value,match_name:$('matchName').value,match_number:1}).then(refresh);
+$('btnMatchEnd').onclick=()=>post('/api/match',{action:'end'}).then(refresh);
+document.querySelectorAll('[data-sim]').forEach(b=>b.onclick=async()=>{
+  const t=b.dataset.sim; const body={event_type:t};
+  if(t==='player_count_change') body.player_count=parseInt($('simCount').value||'18',10);
+  if(t==='final_zone') body.player_count=parseInt($('simCount').value||'8',10);
+  await post('/api/simulate', body); setTimeout(refresh,200);
+});
+$('btnLowConf').onclick=async()=>{ await post('/api/simulate',{event_type:'confirmed_elimination',confidence:0.40}); setTimeout(refresh,200); };
+
+refresh(); setInterval(refresh, 1200);
+</script>
+</body>
+</html>

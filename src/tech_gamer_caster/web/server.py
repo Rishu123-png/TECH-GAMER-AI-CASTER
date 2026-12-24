@@ -1,0 +1,149 @@
+"""Web rehearsal dashboard (stdlib HTTP server).
+
+Purpose: (1) browser preview of the broadcast control panel, (2) a
+rehearsal surface to fire simulated events and watch the dual-caster
+brain react. The primary product remains the PySide6 Windows desktop
+app; both drive the same CasterEngine.
+
+Binds 0.0.0.0 so it is reachable via the Arena live-preview proxy.
+No auth — this is a local/rehearsal tool; do not expose it to the internet.
+"""
+from __future__ import annotations
+
+import json
+import os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from ..app import CasterEngine
+from ..config import AppConfig
+from ..logging_setup import get_logger
+
+log = get_logger(__name__)
+DASHBOARD = Path(__file__).with_name("dashboard.html")
+
+
+def make_handler(engine: CasterEngine):
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "TGAC-Web/0.1"
+
+        def log_message(self, fmt, *args):  # keep console tidy; app logs go through logging
+            log.debug("%s - %s", self.address_string(), fmt % args)
+
+        # -- helpers ------------------------------------------------------
+        def _send(self, code: int, body, ctype: str = "application/json"):
+            if ctype == "application/json":
+                payload = json.dumps(body).encode()
+            else:
+                payload = body if isinstance(body, bytes) else str(body).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", ctype + "; charset=utf-8")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def _body(self) -> dict:
+            length = int(self.headers.get("Content-Length") or 0)
+            if not length:
+                return {}
+            try:
+                return json.loads(self.rfile.read(length).decode() or "{}")
+            except Exception:
+                return {}
+
+        # -- routes ---------------------------------------------------------
+        def do_OPTIONS(self):
+            self._send(204, b"", "text/plain")
+
+        def do_GET(self):
+            if self.path in ("/", "/index.html"):
+                if DASHBOARD.is_file():
+                    self._send(200, DASHBOARD.read_bytes(), "text/html")
+                else:
+                    self._send(500, {"error": "dashboard.html missing"}, "application/json")
+            elif self.path == "/api/status":
+                self._send(200, engine.snapshot())
+            elif self.path == "/api/history":
+                self._send(200, {"sessions": engine.history(20)})
+            else:
+                self._send(404, {"error": "not found"})
+
+        def do_POST(self):
+            body = self._body()
+            try:
+                if self.path == "/api/control":
+                    action = body.get("action", "")
+                    if action == "start":
+                        result = engine.start()
+                    elif action == "pause":
+                        result = engine.pause()
+                    elif action == "resume":
+                        result = engine.resume()
+                    elif action == "stop":
+                        result = engine.stop()
+                    elif action == "emergency":
+                        result = engine.emergency_stop()
+                    elif action == "clear_emergency":
+                        result = engine.clear_emergency()
+                    elif action == "test_audio":
+                        result = engine.test_audio(str(body.get("caster", "A")))
+                    else:
+                        self._send(400, {"error": f"unknown action {action!r}"}); return
+                elif self.path == "/api/simulate":
+                    result = engine.simulate_event(
+                        str(body.get("event_type", "")),
+                        player_name=body.get("player_name") or None,
+                        confidence=float(body.get("confidence", 0.95)),
+                        player_count=body.get("player_count"),
+                        source=str(body.get("source", "simulation")),
+                        note=str(body.get("note", "")))
+                elif self.path == "/api/match":
+                    if body.get("action") == "start":
+                        result = engine.start_match(
+                            str(body.get("tournament", "TECH GAMER")),
+                            str(body.get("match_name", "Match")), body.get("match_number"))
+                    elif body.get("action") == "end":
+                        result = engine.end_match()
+                    else:
+                        self._send(400, {"error": "action must be start|end"}); return
+                elif self.path == "/api/caster":
+                    changes = {k: v for k, v in body.items() if k != "caster_id"}
+                    result = engine.set_caster(str(body.get("caster_id", "")), **changes)
+                elif self.path == "/api/volume":
+                    result = engine.set_master_volume(float(body.get("value", 0.9)))
+                elif self.path == "/api/obs/test":
+                    result = {"obs": engine.test_obs_connection()}
+                else:
+                    self._send(404, {"error": "not found"}); return
+                self._send(200, result)
+            except Exception as exc:
+                log.warning("web API error on %s: %s", self.path, exc)
+                self._send(500, {"error": type(exc).__name__})
+
+    return Handler
+
+
+def serve(engine: CasterEngine, host: str = "0.0.0.0", port: int = 8080) -> None:
+    server = ThreadingHTTPServer((host, port), make_handler(engine))
+    log.info("TECH GAMER AI CASTER web dashboard on http://%s:%d", host, port)
+    print(f"TECH GAMER AI CASTER dashboard → http://{host}:{port}  (Ctrl+C to stop)")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.shutdown()
+        engine.close()
+
+
+def main() -> int:
+    port = int(os.environ.get("PORT", "8080"))
+    engine = CasterEngine(AppConfig.load())
+    serve(engine, host="0.0.0.0", port=port)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

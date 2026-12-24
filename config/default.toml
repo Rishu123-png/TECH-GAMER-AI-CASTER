@@ -1,0 +1,61 @@
+# TECH GAMER AI CASTER — shipped defaults.
+# Copy to config/local.toml for your own machine. NEVER put API keys or
+# OBS passwords in TOML files: use environment variables GROQ_API_KEY /
+# OBS_PASSWORD (see README "Secrets").
+
+[app]
+input_mode = "replay"          # screen | obs | replay | synthetic
+replay_path = ""
+db_path = "data/tech_gamer_caster.db"
+sample_interval_sec = 0.5
+
+[commentary]
+language = "hinglish"
+style = "professional_energetic"
+dialogue_length = "short_medium"   # short | short_medium | medium | long
+cooldown_sec = 6.0
+silence_tolerance_sec = 45.0
+repetition_guard = true
+max_queue = 6
+unverified_announcements = false
+
+[vision]
+confidence_threshold = 0.70
+kill_elimination_threshold = 0.80
+sample_interval_sec = 0.5
+killfeed_diff_threshold = 0.06
+event_cooldown_sec = 4.0
+multi_engagement_window_sec = 20.0
+multi_engagement_count = 3
+
+[audio]
+master_volume = 0.9
+tts_provider = "null"          # null = simulated (no sound) | windows | edge
+
+[providers]
+llm_provider = "template"      # template = offline brain | groq
+llm_model = "llama-3.3-70b-versatile"
+llm_timeout_sec = 8.0
+llm_max_retries = 1
+obs_host = "127.0.0.1"
+obs_port = 4455
+
+[casters.A]
+display_name = "Caster A"
+voice_id = "hi-IN-MadhuNeural"
+speed = 1.05
+pitch = 1.0
+volume = 0.9
+energy = 8
+humour = 3
+haryanvi_intensity = 0
+
+[casters.B]
+display_name = "Caster B"
+voice_id = "hi-IN-SwaraNeural"
+speed = 1.0
+pitch = 1.0
+volume = 0.9
+energy = 6
+humour = 7
+haryanvi_intensity = 1

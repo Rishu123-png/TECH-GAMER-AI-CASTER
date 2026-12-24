@@ -1,0 +1,54 @@
+# Roadmap & Release Checklist — TECH GAMER AI CASTER
+
+Blueprint (§17 milestones, §20 checklist) ke against current honest status.
+**Pass** ka matlab hai: is machine/turn mein actual test se verify hua.
+Sandbox Linux hai (koi Windows GUI, OBS, Free Fire ya API key nahi), isliye live items pending hain — ye chhupaya nahi gaya.
+
+## Milestones
+
+| Milestone | Status | Evidence / baaki kaam |
+|---|---|---|
+| M0 Project Foundation | ✅ Done | pyproject, config (TOML+env secrets), redacting logging, SQLite schema, CLI skeleton |
+| M1 Desktop UI | ✅ Code complete, ⚠️ GUI-verify pending | 11 pages PySide6 mein, sab controls `CasterEngine` se wired; `py_compile` pass. Windows par launch + screenshot baaki |
+| M2 Gameplay Input | 🟡 Partial | ReplaySource (recorded video), ScreenSource (MSS/Pillow), SyntheticSource implemented. Live window-selection + preview streaming worker baaki |
+| M3 Vision Engine | 🟡 Core done | ROI-diff kill-feed/zone detection + OCR provider interface (Null/Tesseract/Paddle) + confidence. Real Free Fire footage par calibration baaki |
+| M4 Validation + Memory | ✅ Done (unit-tested) | Confidence gate, per-match isolated memory, dedup/cooldown, audit log |
+| M5 AI Commentary Brain | ✅ Template + Groq interface | Offline Hinglish template brain (tested), GroqProvider with template fallback. Real Groq key se Hinglish quality test baaki |
+| M6 Dual TTS | 🟡 Queue done, voices pending | Sequential no-overlap queue, per-caster mute/volume, emergency stop (tested). Windows SAPI/Edge voice quality live test baaki |
+| M7 OBS Integration | 🟡 Client done, routing test pending | WebSocket v5 auth (hash unit-tested), connect/status. OBS mein audio routing + private recording review baaki |
+| M8 Reliability + Rehearsal | 🔜 Tumhare PC par | Recorded match replay test, latency benchmark, packaging (PyInstaller) |
+
+## Release checklist (§20) — 0/20 se aage, imaandari ke saath
+
+| # | Item | Status |
+|---|---|---|
+| 1 | Application launches without errors | 🟡 CLI/web/CLI-simulate launches verified; desktop needs Windows |
+| 2 | Dashboard controls work correctly | ✅ Engine logic tested (web API + unit); desktop buttons same engine |
+| 3 | Direct screen capture works | 🟡 ScreenSource implemented (MSS path); live Windows test pending |
+| 4 | OBS input works | 🟡 OBS client + ScreenSource-combo design; live OBS test pending |
+| 5 | Gameplay preview is correct | 🟡 Replay/synthetic frames flow through detector; live preview worker pending |
+| 6 | Kill-feed detection is tested | ✅ Synthetic ROI-change tests (identical frame = no event) |
+| 7 | Event confidence validation works | ✅ Validator tests: 0.40 suppressed, elimination needs 0.80 |
+| 8 | Match memory separate between sessions | ✅ Isolation + reset tested |
+| 9 | Caster A generates correct dialogue | ✅ Template tests (play-by-play, generic when unverified) |
+| 10 | Caster B generates relevant responses | ✅ B reacts after A; humour/Haryanvi gated by settings |
+| 11 | Hinglish pronunciation understandable | 🔜 Needs live TTS (Windows/Edge) on your PC |
+| 12 | No repeated/overlapping commentary | ✅ Repetition guard + sequential queue tests |
+| 13 | Both voices muted independently | ✅ Mixer/profile tests + UI toggles |
+| 14 | Master volume & audio output work | 🟡 Volume logic tested; real device output pending |
+| 15 | OBS receives both voices | 🔜 Private OBS recording review pending (your PC) |
+| 16 | Emergency stop immediate | ✅ Queue-drop + mute tested |
+| 17 | Network/provider failures handled | ✅ Groq fallback design + redaction/failure paths tested at unit level; live outage test pending |
+| 18 | No API keys in logs/repo | ✅ Redaction tests, DB secret-write rejection, gitignore |
+| 19 | Recorded match replay tests pass | 🔜 Run `replay` on a real match recording (your footage) |
+| 20 | Private OBS recording reviewed | 🔜 Your PC, before Kick live |
+
+## Next steps (priority order, blueprint §22)
+
+1. **Windows par desktop launch** — `pip install -e ".[desktop,vision,obs,tts,audio]"` → `tgac-desktop`; screenshot + har page ke buttons click-test.
+2. **Recorded match replay** — ek purani Free Fire recording par `replay` chalao, kill-feed/zone thresholds calibrate karo (HUD ROI game ke actual layout se match karo).
+3. **OCR on karo** — Tesseract ya PaddleOCR install karke player-count/name accuracy measure karo; naam tabhi announce hoga jab OCR confident ho.
+4. **TTS audition** — Windows SAPI vs Edge hi-IN voices suno, Hinglish pronunciation compare karo, per-caster voice/volume set karo.
+5. **Groq key** — `GROQ_API_KEY` env set karke `llm_provider="groq"`; template vs Groq commentary quality compare, quota/latency note karo.
+6. **OBS private recording** — dono voices recording mein verify, clipping/delay/overlap check, phir Kick.
+7. **Packaging** — PyInstaller `.exe` (M8), tournament-day runbook print karke rakho: Emergency Mute location, OBS reconnect, fallback = template brain + Windows TTS (internet down par bhi chalega).

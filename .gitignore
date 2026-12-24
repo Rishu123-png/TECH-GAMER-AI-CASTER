@@ -1,0 +1,22 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+*.local.toml
+config/local.toml
+*.db
+*.sqlite3
+logs/
+*.log
+dist/
+build/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+Unselected files/
+# NEVER commit secrets or captured gameplay
+*.mp4
+*.mkv
+captures/
+recordings/
