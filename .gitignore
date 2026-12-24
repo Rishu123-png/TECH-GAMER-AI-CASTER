@@ -17,6 +17,9 @@ build/
 Unselected files/
 data/tts_cache/
 data/tts/
+data/kokoro_demo/
+models/kokoro/
+*.pth
 # NEVER commit secrets or captured gameplay
 config/secrets.local.json
 config/secrets.local.tmp

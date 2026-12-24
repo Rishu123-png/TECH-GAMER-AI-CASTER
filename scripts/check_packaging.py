@@ -44,6 +44,10 @@ REQUIRED_MODULE_FILES = [
     "src/tech_gamer_caster/vision/spectator.py",
     "src/tech_gamer_caster/evaluation.py",
     "src/tech_gamer_caster/brain/groq_commentary.py",
+    "src/tech_gamer_caster/audio/kokoro_tts.py",
+    "src/tech_gamer_caster/audio/hinglish_text.py",
+    "scripts/download_kokoro.py",
+    "scripts/kokoro_demo.py",
 ]
 
 

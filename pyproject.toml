@@ -17,6 +17,9 @@ desktop = ["PySide6>=6.5"]
 vision = ["opencv-python>=4.8", "mss>=9.0", "Pillow>=10.0", "numpy>=1.26"]
 ocr = ["paddleocr>=2.7"]
 tts = ["edge-tts>=6.1"]
+# Kokoro-82M local neural TTS. Verified Dec 2026: kokoro 0.9.4 + misaki
+# require Python <3.13 (3.14 not supported yet) — use a Python 3.12 venv.
+kokoro = ["kokoro>=0.9.4", "soundfile>=0.12"]
 audio = ["sounddevice>=0.4.6", "soundfile>=0.12"]
 obs = ["websockets>=12.0"]
 packaging = ["pyinstaller>=6.0"]

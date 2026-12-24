@@ -302,5 +302,53 @@ class TestEngineAndMixer(unittest.TestCase):
         self.assertIn("install_kokoro", diag["hint"])   # not installed in sandbox
 
 
+class TestDownloadScript(unittest.TestCase):
+    """Integrity verification logic (no network, no real weights)."""
+
+    def _load(self):
+        import importlib.util
+        path = os.path.join(os.path.dirname(__file__), "..", "scripts", "download_kokoro.py")
+        spec = importlib.util.spec_from_file_location("download_kokoro", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_python_ok_bounds(self):
+        mod = self._load()
+        self.assertTrue(mod.python_ok((3, 10, 0)))
+        self.assertTrue(mod.python_ok((3, 12, 7)))
+        self.assertFalse(mod.python_ok((3, 13, 0)))
+        self.assertFalse(mod.python_ok((3, 14, 10)))   # the user's current Python
+        self.assertFalse(mod.python_ok((3, 9, 9)))
+
+    def test_verify_install_match_and_mismatch(self):
+        mod = self._load()
+        with tempfile.TemporaryDirectory() as td:
+            root = os.path.join(td, "kokoro")
+            voices = os.path.join(root, "voices")
+            os.makedirs(voices)
+            fake_weights = b"fake-kokoro-weights-for-test"
+            model = os.path.join(root, "kokoro-v1_0.pth")
+            with open(model, "wb") as fh:
+                fh.write(fake_weights)
+            for v in mod.REQUIRED_VOICES:
+                with open(os.path.join(voices, f"{v}.pt"), "wb") as fh:
+                    fh.write(b"voice")
+            from pathlib import Path
+            good_sha = mod.sha256_of(Path(model))
+            report = mod.verify_install(Path(root), expected_sha256=good_sha)
+            self.assertTrue(report["ok"], report["checks"])
+            bad = mod.verify_install(Path(root), expected_sha256="0" * 64)
+            self.assertFalse(bad["ok"])
+            self.assertTrue(any("MISMATCH" in c for c in bad["checks"]))
+
+    def test_verify_install_missing_everything(self):
+        mod = self._load()
+        with tempfile.TemporaryDirectory() as td:
+            from pathlib import Path
+            report = mod.verify_install(Path(td) / "nope")
+        self.assertFalse(report["ok"])
+
+
 if __name__ == "__main__":
     unittest.main()

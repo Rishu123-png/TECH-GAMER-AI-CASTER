@@ -27,6 +27,13 @@ a = Analysis(
     hiddenimports=[
         "tech_gamer_caster.desktop.main_window",
         "tech_gamer_caster.web.server",
+        # Lazy-imported provider modules (function-level imports are found
+        # by analysis, but listing our own modules is free insurance).
+        # NOTE: torch/kokoro are NOT bundled by default — the frozen exe
+        # degrades Kokoro to its Piper fallback unless the build env
+        # installed .[kokoro] (see docs/KOKORO_SETUP.md).
+        "tech_gamer_caster.audio.kokoro_tts",
+        "tech_gamer_caster.audio.hinglish_text",
     ],
     hookspath=[],
     hooksconfig={},
