@@ -147,6 +147,19 @@ def make_handler(engine: CasterEngine):
                     result = {"test": engine.test_ai_connection()}
                 elif self.path == "/api/elevenlabs/key":
                     result = engine.save_elevenlabs_key(str(body.get("key", "")))
+                elif self.path == "/api/audio/output-device":
+                    # S4: list/select the dedicated OBS-routed commentary
+                    # output device. {action:"list"} | {action:"select",
+                    # index:int|null, name:str|null}
+                    action = str(body.get("action", "list"))
+                    if action == "select":
+                        idx = body.get("index")
+                        result = engine.set_audio_output_device(
+                            int(idx) if isinstance(idx, int) else None,
+                            body.get("name"))
+                    else:
+                        result = engine.list_audio_output_devices()
+                    self._send_json(200, result)
                 elif self.path == "/api/tts/provider":
                     result = engine.set_tts_provider(str(body.get("provider", "null")))
                 elif self.path == "/api/vision/ocr":

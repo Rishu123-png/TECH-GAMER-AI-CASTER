@@ -51,6 +51,15 @@ class CasterEngine:
                                 self.config.audio, self.config.casters,
                                 on_spoken=self._on_spoken_line)
         self.rebuild_tts()  # apply piper/elevenlabs params resolved from settings/secrets
+        # S4: honour a configured commentary output device from startup
+        # (settings value also persisted via set_audio_output_device).
+        _od = self.config.audio.output_device
+        if _od is not None:
+            from .audio.devices import set_output_device as _set_dev
+            if isinstance(_od, int):
+                _set_dev(_od)
+            else:
+                _set_dev(None, str(_od))
         self.obs = OBSClient(self.config.providers.obs_host,
                              self.config.providers.obs_port,
                              self.config.obs_password)
@@ -243,6 +252,27 @@ class CasterEngine:
             elevenlabs_model=a.elevenlabs_model, elevenlabs_key=self._resolve_elevenlabs_key(),
             credit_tracker=self.credit_tracker,
             cache_enabled=bool(a.elevenlabs_cache_enabled))
+
+    # -- audio output device (S4) ---------------------------------------------
+    def list_audio_output_devices(self) -> dict:
+        from .audio.devices import list_output_devices, output_device_status
+        return {**list_output_devices(), "status": output_device_status(),
+                "setting": self.config.audio.output_device}
+
+    def set_audio_output_device(self, index=None, name: str | None = None) -> dict:
+        """Select the dedicated commentary output device (OBS routing).
+        Persisted to settings + DB provider settings like other live
+        switches; playback honours it immediately for subsequent lines."""
+        from .audio.devices import set_output_device
+        value = index if index is not None else name
+        self.config.audio.output_device = value
+        try:
+            self.db.set_provider_setting(
+                "output_device", "" if value is None else str(value))
+        except Exception:
+            pass
+        return {**set_output_device(index, name),
+                "setting": value}
 
     def _log_credit(self, caster_id: str, est: int, actual, kind: str, detail: str) -> None:
         try:
@@ -751,6 +781,8 @@ class CasterEngine:
 
     # -- snapshot for every dashboard ------------------------------------------------------
     def snapshot(self) -> dict:
+        from .audio.devices import output_device_status
+        audio_output = {**output_device_status(), "setting": self.config.audio.output_device}
         casters = {cid: p.to_dict() for cid, p in self.config.casters.items()}
         avg_lat = (sum(self._latencies) / len(self._latencies)) if self._latencies else 0.0
         elapsed = None
@@ -777,6 +809,7 @@ class CasterEngine:
             "timeline": self.memory.timeline(20),
             "match_state": self.memory.match_state(),
             "elevenlabs_credits": self.credit_tracker.status(),
+            "audio_output": audio_output,
             "performance": self._performance(),
             "recent_events": list(self._recent_events)[-12:],
             "recent_commentary": list(self._recent_lines)[-12:],

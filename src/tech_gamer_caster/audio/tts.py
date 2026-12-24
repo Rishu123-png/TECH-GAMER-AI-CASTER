@@ -100,23 +100,37 @@ class EdgeTTSProvider(TTSProvider):
         return played
 
 
-def play_audio_file(path, volume: float = 0.9) -> bool:
+def play_audio_file(path, volume: float = 0.9, output_device=None) -> bool:
     """Play a generated audio file through the best available backend.
 
     Chain: sounddevice+soundfile (proper, volume-scaled, blocking so the
     queue stays sequential) → Windows default player (os.startfile) →
     False with a clear hint. Returns True only if audio actually played.
+
+    ``output_device`` (S4): int index | name substring | None. Resolved
+    through audio.devices (settings > env > UI selection > system
+    default) and passed to sounddevice so commentary can be routed
+    ONLY to the device OBS captures.
     """
     path = Path(path)
     if not path.is_file():
         return False
+    device = None
+    try:
+        from .devices import resolve_output_device
+        device = resolve_output_device(output_device)
+    except Exception:
+        device = None
     try:
         import sounddevice as sd  # optional dep
         import soundfile as sf  # optional dep
         data, samplerate = sf.read(str(path), dtype="float32")
         if getattr(data, "ndim", 1) > 1:
             data = data.mean(axis=1)
-        sd.play(data * max(0.0, min(1.0, float(volume))), samplerate)
+        if device is not None:
+            sd.play(data * max(0.0, min(1.0, float(volume))), samplerate, device=device)
+        else:
+            sd.play(data * max(0.0, min(1.0, float(volume))), samplerate)
         sd.wait()
         return True
     except ImportError:

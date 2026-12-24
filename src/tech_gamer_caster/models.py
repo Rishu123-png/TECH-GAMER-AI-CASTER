@@ -201,6 +201,8 @@ class AudioSettings:
     # null (simulated) | windows (offline SAPI) | edge (neural, needs .[tts,audio])
     # | elevenlabs (realistic cloud, needs key) | piper (offline neural, local voice file)
     tts_provider: str = "null"
+    # S4: commentary output device — int index | name substring | None (default).
+    output_device: object = None
     piper_voice_path: str = ""         # .onnx voice model (tools/piper or voices/)
     piper_bin: str = ""                # optional piper executable path (auto-detect if empty)
     elevenlabs_model: str = "eleven_multilingual_v2"  # supports Hindi + English

@@ -92,3 +92,23 @@ Plus ek alag Desktop Audio game ke liye. Fayda: dono alag faders, game muted bhi
 ## 6. Recording test ka record rakho
 Har test ke baad `docs/` mein ek note banao (date, provider, volumes, delay measured, pass/fail).
 Tournament se pehle wali final recording hi go/no-go decision hai — blueprint §20 item 20.
+
+## Commentary output device (S4)
+
+Commentary audio must reach OBS **without the app UI ever being a stream
+source**:
+
+1. In the app (Settings → Audio, or `POST /api/audio/output-device`
+   `{action:"select", name:"<device substring>"}`), pick the dedicated
+   output device — e.g. a virtual cable (VB-Audio/VoiceMeeter) or the
+   device OBS's Application Audio Capture points at.
+2. Playback honours the selection (settings > `TGAC_AUDIO_DEVICE` env >
+   UI selection > system default); no match = system default + warning,
+   never a guessed device.
+3. In OBS add Application Audio Capture for this app (or the virtual
+   cable input) as an audio source — video stays only your phone-cast
+   source. The app window must never be captured as video.
+4. No-overlap queue + Emergency Stop are unchanged: emergency clears
+   queued lines and mutes immediately, regardless of device.
+5. If no audio backend is installed, device listing says so honestly
+   (`pip install -e ".[audio]"`) instead of showing an empty list.

@@ -155,6 +155,8 @@ class AppConfig:
             "", "[audio]",
             f"master_volume = {a.master_volume}",
             f'tts_provider = "{a.tts_provider}"',
+            *( [f'output_device = {a.output_device}'] if isinstance(a.output_device, int)
+               else [f'output_device = "{a.output_device}"'] if a.output_device is not None else []),
             f'piper_voice_path = "{a.piper_voice_path}"',
             f'piper_bin = "{a.piper_bin}"',
             f'elevenlabs_model = "{a.elevenlabs_model}"',
