@@ -181,5 +181,47 @@ class TestEngineDeviceWiring(unittest.TestCase):
             engine.close()
 
 
+class TestWebEndpoint(unittest.TestCase):
+    """Regression: POST /api/audio/output-device must return the listing
+    JSON once (double-send bug returned {\"error\": \"AttributeError\"})."""
+
+    def test_output_device_endpoint_list_and_select(self):
+        import http.client
+        import json
+        import threading
+        from http.server import ThreadingHTTPServer
+
+        from tech_gamer_caster.web.server import make_handler
+
+        engine = CasterEngine(AppConfig(), db_path=":memory:")
+        server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(engine))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            port = server.server_address[1]
+
+            def post(payload):
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                conn.request("POST", "/api/audio/output-device",
+                             body=json.dumps(payload),
+                             headers={"Content-Type": "application/json"})
+                resp = conn.getresponse()
+                data = json.loads(resp.read().decode())
+                conn.close()
+                return resp.status, data
+
+            status, data = post({"action": "list"})
+            self.assertEqual(status, 200)
+            self.assertIn("available", data)
+            self.assertIn("status", data)
+            status, data = post({"action": "select", "index": 2})
+            self.assertEqual(status, 200)
+            self.assertEqual(data["selected_index"], 2)
+            self.assertEqual(data["setting"], 2)
+        finally:
+            server.shutdown()
+            engine.close()
+
+
 if __name__ == "__main__":
     unittest.main()

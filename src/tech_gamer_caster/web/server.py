@@ -159,7 +159,6 @@ def make_handler(engine: CasterEngine):
                             body.get("name"))
                     else:
                         result = engine.list_audio_output_devices()
-                    self._send_json(200, result)
                 elif self.path == "/api/tts/provider":
                     result = engine.set_tts_provider(str(body.get("provider", "null")))
                 elif self.path == "/api/vision/ocr":
