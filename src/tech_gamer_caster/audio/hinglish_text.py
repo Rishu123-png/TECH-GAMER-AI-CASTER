@@ -37,7 +37,8 @@ _LATIN_WORD = re.compile(r"[A-Za-z]+")
 # whole-token, lowercase-or-Titlecase matches are replaced.
 ROMAN_HINGLISH_TO_DEVANAGARI: dict[str, str] = {
     # function words / pronouns / postpositions
-    "hai": "है", "hain": "हैं", "tha": "था", "thi": "थी", "the": "थे",
+    "hai": "है", "hain": "हैं", "tha": "था", "thi": "थी",
+    # NOTE: "the" (थे) deliberately excluded — it's the English article.
     "mein": "में", "ne": "ने", "ko": "को", "ka": "का", "ki": "की",
     "ke": "के", "se": "से", "aur": "और", "bhi": "भी", "ab": "अब",
     "abhi": "अभी", "yeh": "यह", "woh": "वह", "kya": "क्या",

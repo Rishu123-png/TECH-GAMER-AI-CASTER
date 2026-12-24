@@ -183,6 +183,8 @@ class KokoroTTSProvider(TTSProvider):
                                    "device": device, "lang_code": lang_code}
                 self._pipelines[lang_code] = pipe
                 return pipe
+            if isinstance(last_exc, ImportError):
+                raise last_exc   # keep the real cause visible in diagnostics
             raise RuntimeError(f"Kokoro pipeline init failed on all devices: {last_exc}")
 
     def _load_voice_tensor(self, voice: str):
