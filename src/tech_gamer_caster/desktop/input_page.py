@@ -1,0 +1,170 @@
+"""Input Manager page with HUD ROI calibration (PySide6).
+
+The ROI sliders here are the tuning surface for the vision engine:
+each ROI is (x0, y0, x1, y1) frame fractions for killfeed / player
+count / zone. "Analyze synthetic frames" runs the real calibration
+analysis on rehearsal frames; for a real match use the CLI:
+    python -m tech_gamer_caster calibrate --file match.mp4 --out config/local.toml
+"""
+from __future__ import annotations
+
+import importlib.util
+import os
+
+from ..app import CasterEngine
+
+if importlib.util.find_spec("PySide6") is None:  # pragma: no cover
+    raise ImportError("PySide6 required: pip install -e .[desktop]")
+
+from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QFormLayout,  # noqa: E402
+                               QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+                               QPlainTextEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget)
+
+from .widgets import _card
+
+
+def _roi_row(parent_layout, label_text: str, values) -> dict[str, QDoubleSpinBox]:
+    row = QHBoxLayout()
+    row.addWidget(QLabel(label_text))
+    spins: dict[str, QDoubleSpinBox] = {}
+    for axis, val in zip(("x0", "y0", "x1", "y1"), values):
+        spin = QDoubleSpinBox()
+        spin.setRange(0.0, 1.0); spin.setDecimals(2); spin.setSingleStep(0.01)
+        spin.setValue(float(val)); spin.setMaximumWidth(78)
+        row.addWidget(QLabel(axis)); row.addWidget(spin)
+        spins[axis] = spin
+    row.addStretch(1)
+    parent_layout.addLayout(row)
+    return spins
+
+
+class InputPage(QWidget):
+    def __init__(self, engine: CasterEngine):
+        super().__init__()
+        self.engine = engine
+        root = QVBoxLayout(self)
+
+        frame, lay = _card("Gameplay Input — Direct Capture / OBS / Replay")
+        form = QFormLayout()
+        self.mode = QComboBox(); self.mode.addItems(["replay", "screen", "obs", "synthetic"])
+        self.mode.setCurrentText(engine.config.input_mode)
+        self.replay_path = QLineEdit(engine.config.replay_path)
+        self.interval = QSpinBox(); self.interval.setRange(1, 20); self.interval.setSuffix(" ×0.1s")
+        self.interval.setValue(max(1, int(engine.config.sample_interval_sec * 10)))
+        form.addRow("Input mode", self.mode)
+        form.addRow("Replay file (recorded match)", self.replay_path)
+        form.addRow("Frame sampling interval", self.interval)
+        lay.addLayout(form)
+        self.preview = QLabel("Preview: no source connected.\nRehearsal path: Replay mode with a recorded match video (.vision extra), "
+                              "ya CLI: python -m tech_gamer_caster replay --file match.mp4")
+        self.preview.setMinimumHeight(90)
+        self.preview.setWordWrap(True)
+        lay.addWidget(self.preview)
+        self.status_label = QLabel("status: idle"); self.status_label.setWordWrap(True)
+        lay.addWidget(self.status_label)
+        btn_row = QHBoxLayout()
+        for text, fn in (("Connect / Verify Source", self._connect),
+                         ("Run Synthetic Rehearsal Frames", self._synthetic)):
+            b = QPushButton(text); b.clicked.connect(fn); btn_row.addWidget(b)
+        lay.addLayout(btn_row)
+        root.addWidget(frame, 1)
+
+        # ---- HUD ROI calibration ------------------------------------------
+        cal_frame, cal = _card("HUD ROI Calibration — killfeed / player count / zone (frame fractions)")
+        rois = engine.config.vision.rois
+        self.roi_spins: dict[str, dict[str, QDoubleSpinBox]] = {}
+        for name, label in (("killfeed", "Kill-feed (top-right popup)"),
+                            ("player_count", "Player count (HUD)"),
+                            ("zone", "Zone banner")):
+            self.roi_spins[name] = _roi_row(cal, label, rois[name])
+        thr_row = QHBoxLayout()
+        thr_row.addWidget(QLabel("Kill-feed diff threshold"))
+        self.threshold_spin = QDoubleSpinBox()
+        self.threshold_spin.setRange(0.005, 0.5); self.threshold_spin.setDecimals(3)
+        self.threshold_spin.setSingleStep(0.01)
+        self.threshold_spin.setValue(float(engine.config.vision.killfeed_diff_threshold))
+        thr_row.addWidget(self.threshold_spin)
+        thr_row.addWidget(QLabel("(idle noise se upar, real popup se neeche)"))
+        thr_row.addStretch(1)
+        cal.addLayout(thr_row)
+
+        self.roi_status = QLabel("calibration: defaults active"); self.roi_status.setWordWrap(True)
+        cal.addWidget(self.roi_status)
+        cal_btns = QHBoxLayout()
+        for text, fn in (("Apply ROI Calibration", self._apply_roi),
+                         ("Analyze Synthetic Frames & Apply", self._analyze_synthetic),
+                         ("Show ROI Map", self._show_map)):
+            b = QPushButton(text); b.clicked.connect(fn); cal_btns.addWidget(b)
+        cal.addLayout(cal_btns)
+        self.roi_map = QPlainTextEdit(); self.roi_map.setReadOnly(True)
+        self.roi_map.setMaximumHeight(190)
+        cal.addWidget(self.roi_map)
+        root.addWidget(cal_frame, 1)
+
+    # -- input ---------------------------------------------------------------
+    def _connect(self):
+        mode = self.mode.currentText()
+        path = self.replay_path.text().strip()
+        self.engine.config.input_mode = mode
+        self.engine.config.replay_path = path
+        if mode == "replay":
+            ok = bool(path) and os.path.isfile(path)
+            self.engine.set_input_status({"name": f"replay: {path or '(none)'}", "connected": ok})
+            self.status_label.setText(f"replay file {'found' if ok else 'NOT FOUND — recorded match ka path set karo'}")
+        elif mode == "screen":
+            self.engine.set_input_status({"name": "screen (Direct Capture)", "connected": False})
+            self.status_label.setText("Direct Capture uses MSS/Pillow (.vision extra) on Windows. "
+                                      "Window/display selection + live preview arrive with the capture worker (M2).")
+        elif mode == "obs":
+            self.engine.set_input_status({"name": "obs", "connected": self.engine.obs.connected})
+            self.status_label.setText("OBS mode: game/OBS preview window ko Direct Capture se dekho; "
+                                      "control + audio routing OBS Integration page par.")
+        else:
+            self.engine.set_input_status({"name": "synthetic (SIMULATION)", "connected": True})
+            self.status_label.setText("Synthetic rehearsal feed connected (labelled simulation).")
+
+    def _synthetic(self):
+        from ..capture.screen import SyntheticSource
+        if self.engine.state != "RUNNING":
+            self.engine.start()
+        self.engine.set_input_status({"name": "synthetic (SIMULATION)", "connected": True})
+        src = SyntheticSource(frames_total=30, killfeed_every=6, sample_interval_sec=0.0)
+        for frame in src.frames():
+            self.engine.process_frame(frame)
+        self.preview.setText("Synthetic rehearsal complete — Dashboard commentary feed dekho. (Simulated frames/TTS; real gameplay nahi.)")
+
+    # -- ROI calibration --------------------------------------------------------
+    def _collect_rois(self) -> dict:
+        return {name: tuple(spins[axis].value() for axis in ("x0", "y0", "x1", "y1"))
+                for name, spins in self.roi_spins.items()}
+
+    def _apply_roi(self):
+        result = self.engine.recalibrate(self._collect_rois(), self.threshold_spin.value())
+        err = result.get("calibration_error")
+        if err:
+            self.roi_status.setText(f"calibration REJECTED: {err}")
+        else:
+            self.roi_status.setText(
+                f"calibration applied · killfeed thr={self.threshold_spin.value():.3f} · "
+                "detector reset — naye frames par asar dikhega. Real match ke liye CLI calibrate chalao.")
+            self._show_map()
+
+    def _analyze_synthetic(self):
+        from ..capture.screen import SyntheticSource
+        from ..vision.calibration import analyze_frames
+        frames = list(SyntheticSource(frames_total=60, killfeed_every=6, sample_interval_sec=0.0).frames())
+        profile = analyze_frames(frames, rois=self._collect_rois(), source="synthetic (desktop)")
+        self.threshold_spin.setValue(profile.threshold)
+        st = profile.stats["killfeed"]
+        self._apply_roi()
+        self.roi_status.setText(
+            f"synthetic analysis: killfeed median={st['median_diff']:.4f} p95={st['p95_diff']:.4f} "
+            f"max={st['max_diff']:.4f} → suggested thr={profile.threshold:.4f} applied. "
+            "Real recording ke liye CLI `calibrate --file match.mp4` use karo.")
+
+    def _show_map(self):
+        from ..vision.roi import roi_map_ascii
+        try:
+            self.roi_map.setPlainText(roi_map_ascii(self._collect_rois()))
+        except ValueError as exc:
+            self.roi_map.setPlainText(f"invalid ROI: {exc}")

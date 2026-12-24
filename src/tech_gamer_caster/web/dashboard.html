@@ -158,6 +158,24 @@
       <p class="note">Avg latency: <b id="latVal">—</b> ms · Uncertain events suppressed: <b id="uncVal">—</b></p>
     </div>
     <div class="card">
+      <h2>🎯 HUD ROI Calibration</h2>
+      <div class="note mono" id="roiNow">loading ROIs…</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:6px;margin-top:8px">
+        <div><label class="note">killfeed x0</label><input type="number" step="0.01" min="0" max="1" id="kfX0"></div>
+        <div><label class="note">y0</label><input type="number" step="0.01" min="0" max="1" id="kfY0"></div>
+        <div><label class="note">x1</label><input type="number" step="0.01" min="0" max="1" id="kfX1"></div>
+        <div><label class="note">y1</label><input type="number" step="0.01" min="0" max="1" id="kfY1"></div>
+      </div>
+      <label class="note">Kill-feed diff threshold: <b id="thrVal"></b></label>
+      <input type="range" id="thrRange" min="1" max="25" value="6">
+      <div class="btncol" style="grid-template-columns:1fr 1fr;display:grid;margin-top:6px">
+        <button id="btnRoiApply">Apply Calibration</button>
+        <button id="btnRoiSynth">Analyze Synthetic Frames</button>
+      </div>
+      <div class="note" id="roiResult" style="margin-top:8px;white-space:pre-wrap"></div>
+      <p class="note">Asli recording ke liye CLI: <span class="mono">calibrate --file match.mp4 --out config/local.toml</span></p>
+    </div>
+    <div class="card">
       <h2>How Live Mode Works</h2>
       <p class="note">1) Windows laptop par desktop app chalao.<br>2) Input Manager mein Direct Capture (screen/window) ya OBS mode choose karo.<br>
       3) OBS WebSocket connect karke audio routing verify karo (OBS recording test).<br>4) Groq key chahiye toh environment variable <span class="mono">GROQ_API_KEY</span> set karo — code/config mein kabhi nahi.<br>
@@ -233,6 +251,18 @@ async function refresh(){
   // decisions
   const decs = s.decisions.slice().reverse();
   $('decisions').innerHTML = decs.length ? decs.map(d=>`<div>${d.event_type} → <b>${d.decision}</b> (${d.lines.length} lines)</div>`).join('') : '<div class="note">—</div>';
+  // ROI calibration readout
+  const vs = s.vision_settings||{}; const rois = vs.rois||{};
+  $('roiNow').innerHTML = Object.keys(rois).map(k=>`${k}: [${rois[k].map(v=>v.toFixed(2)).join(', ')}]`).join('<br>')
+    + `<br>threshold: ${(vs.killfeed_diff_threshold||0).toFixed(3)}`;
+  if(rois.killfeed){
+    const setIfIdle=(id,val)=>{ const el=$(id); if(document.activeElement!==el) el.value=val; };
+    setIfIdle('kfX0',rois.killfeed[0]); setIfIdle('kfY0',rois.killfeed[1]);
+    setIfIdle('kfX1',rois.killfeed[2]); setIfIdle('kfY1',rois.killfeed[3]);
+  }
+  $('thrVal').textContent = ((parseInt($('thrRange').value,10)||6)/100).toFixed(2);
+  if(document.activeElement!==$('thrRange') && vs.killfeed_diff_threshold)
+    $('thrRange').value = Math.round(vs.killfeed_diff_threshold*100);
   // history
   const hist = s.history||[];
   $('history').innerHTML = hist.length ? hist.map(h=>`<div class="ev"><b>${h.tournament_name||'TECH GAMER'}</b> · #${h.match_number||''} ${h.status}<br><span class="mut">${h.total_events} events · ${h.total_commentary} lines (A${h.caster_a_lines}/B${h.caster_b_lines}) · avg ${Math.round(h.avg_latency_ms||0)}ms</span></div>`).join('') : '<div class="note">No saved sessions yet.</div>';
@@ -257,6 +287,21 @@ document.querySelectorAll('[data-sim]').forEach(b=>b.onclick=async()=>{
   await post('/api/simulate', body); setTimeout(refresh,200);
 });
 $('btnLowConf').onclick=async()=>{ await post('/api/simulate',{event_type:'confirmed_elimination',confidence:0.40}); setTimeout(refresh,200); };
+$('btnRoiApply').onclick=async()=>{
+  const r=await post('/api/calibrate/apply',{
+    rois:{killfeed:[parseFloat($('kfX0').value),parseFloat($('kfY0').value),parseFloat($('kfX1').value),parseFloat($('kfY1').value)]},
+    threshold:parseInt($('thrRange').value,10)/100});
+  $('roiResult').textContent = (r&&r.calibration_error) ? ('REJECTED: '+r.calibration_error) : 'Calibration applied ✓ (detector reset)';
+  refresh();
+};
+$('btnRoiSynth').onclick=async()=>{
+  $('roiResult').textContent='Analyzing synthetic frames…';
+  const r=await post('/api/calibrate/synthetic',{});
+  if(r&&r.profile){
+    $('thrRange').value=Math.round(r.profile.killfeed_diff_threshold*100);
+    $('roiResult').textContent=`Synthetic analysis done\nsuggested threshold: ${r.profile.killfeed_diff_threshold.toFixed(3)}\ndetected events: ${r.detected_events}\nkillfeed p95 diff: ${r.profile.stats.killfeed.p95_diff}\n(use CLI calibrate on real recording for final values)`;
+  } else { $('roiResult').textContent='Analysis failed — see server logs.'; }
+};
 
 refresh(); setInterval(refresh, 1200);
 </script>

@@ -19,11 +19,12 @@ ocr = ["paddleocr>=2.7"]
 tts = ["edge-tts>=6.1"]
 audio = ["sounddevice>=0.4.6"]
 obs = ["websockets>=12.0"]
+packaging = ["pyinstaller>=6.0"]
 dev = ["pytest>=8.0"]
 
 [project.scripts]
 tech-gamer-caster = "tech_gamer_caster.cli:main"
-tgac-desktop = "tech_gamer_caster.desktop.main_window:main"
+tgac-desktop = "tech_gamer_caster.desktop.launcher:main"
 tgac-web = "tech_gamer_caster.web.server:main"
 
 [tool.setuptools.packages.find]

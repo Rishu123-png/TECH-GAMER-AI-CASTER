@@ -9,14 +9,14 @@ Sandbox Linux hai (koi Windows GUI, OBS, Free Fire ya API key nahi), isliye live
 | Milestone | Status | Evidence / baaki kaam |
 |---|---|---|
 | M0 Project Foundation | ✅ Done | pyproject, config (TOML+env secrets), redacting logging, SQLite schema, CLI skeleton |
-| M1 Desktop UI | ✅ Code complete, ⚠️ GUI-verify pending | 11 pages PySide6 mein, sab controls `CasterEngine` se wired; `py_compile` pass. Windows par launch + screenshot baaki |
+| M1 Desktop UI | ✅ Code complete, ⚠️ GUI-verify pending | 11 pages PySide6 mein, sab controls `CasterEngine` se wired; `py_compile` pass. Dashboard polished (state pill, timer, latency graph, confidence ticker, colour feed, state-aware buttons). Windows par launch + screenshot baaki |
 | M2 Gameplay Input | 🟡 Partial | ReplaySource (recorded video), ScreenSource (MSS/Pillow), SyntheticSource implemented. Live window-selection + preview streaming worker baaki |
-| M3 Vision Engine | 🟡 Core done | ROI-diff kill-feed/zone detection + OCR provider interface (Null/Tesseract/Paddle) + confidence. Real Free Fire footage par calibration baaki |
+| M3 Vision Engine | 🟡 Core + calibration done | ROI-diff kill-feed/zone detection (configurable ROIs) + OCR provider interface (Null/Tesseract/Paddle) + confidence + `calibrate` CLI/UI sliders se threshold tuning. Real Free Fire footage par calibration baaki |
 | M4 Validation + Memory | ✅ Done (unit-tested) | Confidence gate, per-match isolated memory, dedup/cooldown, audit log |
 | M5 AI Commentary Brain | ✅ Template + Groq interface | Offline Hinglish template brain (tested), GroqProvider with template fallback. Real Groq key se Hinglish quality test baaki |
 | M6 Dual TTS | 🟡 Queue done, voices pending | Sequential no-overlap queue, per-caster mute/volume, emergency stop (tested). Windows SAPI/Edge voice quality live test baaki |
 | M7 OBS Integration | 🟡 Client done, routing test pending | WebSocket v5 auth (hash unit-tested), connect/status. OBS mein audio routing + private recording review baaki |
-| M8 Reliability + Rehearsal | 🔜 Tumhare PC par | Recorded match replay test, latency benchmark, packaging (PyInstaller) |
+| M8 Reliability + Rehearsal | 🟡 Packaging ready, rehearsal tumhare PC par | PyInstaller spec + `scripts/build_exe.py/.bat` + Windows setup script (`setup_windows.ps1/.bat`) taiyar — .exe Windows par build hona baaki. Recorded match replay test, latency benchmark tumhare PC par |
 
 ## Release checklist (§20) — 0/20 se aage, imaandari ke saath
 
@@ -51,4 +51,5 @@ Sandbox Linux hai (koi Windows GUI, OBS, Free Fire ya API key nahi), isliye live
 4. **TTS audition** — Windows SAPI vs Edge hi-IN voices suno, Hinglish pronunciation compare karo, per-caster voice/volume set karo.
 5. **Groq key** — `GROQ_API_KEY` env set karke `llm_provider="groq"`; template vs Groq commentary quality compare, quota/latency note karo.
 6. **OBS private recording** — dono voices recording mein verify, clipping/delay/overlap check, phir Kick.
-7. **Packaging** — PyInstaller `.exe` (M8), tournament-day runbook print karke rakho: Emergency Mute location, OBS reconnect, fallback = template brain + Windows TTS (internet down par bhi chalega).
+7. **Packaging** — `scripts\setup_windows.bat` se setup, `scripts\build_exe.bat` se PyInstaller `.exe` (spec: `packaging/tech_gamer_caster.spec`); tournament-day runbook print karke rakho: Emergency Mute location, OBS reconnect, fallback = template brain + Windows TTS (internet down par bhi chalega).
+8. **HUD calibration** — `calibrate --file match.mp4 --out config/local.toml` chalao, `replay` se timeline verify karo (guide: CALIBRATION_GUIDE.md). Desktop Input Manager / web dashboard se live ROI sliders bhi tune hote hain.

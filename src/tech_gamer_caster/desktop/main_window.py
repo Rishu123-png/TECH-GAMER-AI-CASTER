@@ -49,151 +49,21 @@ else:
     QFrame#card { background:#0d1424; border:1px solid #1e2b47; border-radius:12px; }
     QLabel#big { font-size:17px; font-weight:bold; }
     QLabel#mut { color:#8fa3c8; }
+    QProgressBar { background:#0a1222; border:1px solid #1e2b47; border-radius:6px; text-align:center; color:#e8eefc; }
+    QProgressBar::chunk { background:#00d4ff; border-radius:5px; }
+    QSlider::groove:horizontal { height:6px; background:#1e2b47; border-radius:3px; }
+    QSlider::handle:horizontal { width:16px; margin:-5px 0; background:#ff8a00; border-radius:8px; }
+    QScrollBar:vertical { background:#0a101d; width:12px; margin:0; }
+    QScrollBar::handle:vertical { background:#2b3d63; border-radius:6px; min-height:24px; }
+    QScrollBar::handle:vertical:hover { background:#ff8a00; }
+    QListWidget#feedList { font-size:14px; }
     """
 
 
-def _card(title: str) -> tuple[QFrame, QVBoxLayout]:
-    frame = QFrame()
-    frame.setObjectName("card")
-    layout = QVBoxLayout(frame)
-    label = QLabel(title.upper())
-    label.setStyleSheet("color:#8fa3c8; font-weight:bold; font-size:12px; letter-spacing:1px;")
-    layout.addWidget(label)
-    return frame, layout
-
-
-class DashboardPage(QWidget):
-    def __init__(self, engine: CasterEngine):
-        super().__init__()
-        self.engine = engine
-        root = QVBoxLayout(self)
-        grid = QGridLayout()
-        self.labels: dict[str, QLabel] = {}
-        for i, key in enumerate(["SYSTEM", "GAME INPUT", "OBS", "AI BRAIN", "CASTER A", "CASTER B", "AUDIO OUTPUT", "MATCH"]):
-            frame, lay = _card(key)
-            val = QLabel("—")
-            val.setObjectName("big")
-            lay.addWidget(val)
-            self.labels[key] = val
-            grid.addWidget(frame, i // 4, i % 4)
-        root.addLayout(grid)
-
-        frame, lay = _card("Live Commentary")
-        self.feed_state = QLabel("STANDBY — Commentary will appear here after the match starts.")
-        lay.addWidget(self.feed_state)
-        self.feed = QPlainTextEdit()
-        self.feed.setReadOnly(True)
-        self.feed.setPlaceholderText("Caster A / Caster B Hinglish commentary…")
-        lay.addWidget(self.feed)
-        root.addWidget(frame, 1)
-
-        row = QHBoxLayout()
-        self.btn_start = QPushButton("▶ START"); self.btn_start.setObjectName("primary")
-        self.btn_pause = QPushButton("⏸ PAUSE")
-        self.btn_resume = QPushButton("⏵ RESUME")
-        self.btn_stop = QPushButton("⏹ STOP")
-        self.btn_emerg = QPushButton("🚨 EMERGENCY MUTE"); self.btn_emerg.setObjectName("danger")
-        self.btn_test = QPushButton("🔊 TEST AUDIO")
-        for b in (self.btn_start, self.btn_pause, self.btn_resume, self.btn_stop, self.btn_emerg, self.btn_test):
-            row.addWidget(b)
-        root.addLayout(row)
-        self.stats = QLabel("events 0 · commentary 0 · latency —")
-        root.addWidget(self.stats)
-
-        self.btn_start.clicked.connect(lambda: (engine.start(), self.refresh()))
-        self.btn_pause.clicked.connect(lambda: (engine.pause(), self.refresh()))
-        self.btn_resume.clicked.connect(lambda: (engine.resume(), self.refresh()))
-        self.btn_stop.clicked.connect(lambda: (engine.stop(), self.refresh()))
-        self.btn_emerg.clicked.connect(lambda: (engine.emergency_stop(), self.refresh()))
-        self.btn_test.clicked.connect(lambda: (engine.test_audio("A"), self.refresh()))
-        self._shown = 0
-
-    def refresh(self):
-        s = self.engine.snapshot()
-        self.labels["SYSTEM"].setText(s["state"] + (" · MUTED" if s["audio"]["emergency_muted"] else ""))
-        self.labels["GAME INPUT"].setText("Connected" if s["input"].get("connected") else "Not Connected")
-        self.labels["OBS"].setText("Connected" if s["obs"]["connected"] else "Disconnected")
-        self.labels["AI BRAIN"].setText(s["llm_provider"])
-        for cid, key in (("A", "CASTER A"), ("B", "CASTER B")):
-            c = s["casters"][cid]
-            self.labels[key].setText("Muted" if c["muted"] else ("Ready" if c["enabled"] else "Disabled"))
-        self.labels["AUDIO OUTPUT"].setText("SIMULATED" if s["audio"]["tts_simulated"] else s["audio"]["tts_provider"])
-        self.labels["MATCH"].setText(s["memory"]["phase"])
-        self.feed_state.setText(s["state"])
-        lines = s["recent_commentary"]
-        if len(lines) != self._shown:
-            self._shown = len(lines)
-            self.feed.setPlainText("\n\n".join(
-                f'CASTER {ln["speaker"]}\n{ln["text"]}' for ln in reversed(lines[-12:])))
-        self.stats.setText(
-            f"events {s['memory']['events']} (uncertain suppressed {s['uncertain_events']}) · "
-            f"commentary {s['memory']['commentary']} · avg latency {s['avg_latency_ms']} ms · "
-            f"queue {s['audio']['queue_depth']} · elapsed {s['elapsed_sec']}s")
-
-
-class InputPage(QWidget):
-    def __init__(self, engine: CasterEngine):
-        super().__init__()
-        self.engine = engine
-        root = QVBoxLayout(self)
-        frame, lay = _card("Gameplay Input — Direct Capture / OBS / Replay")
-        form = QFormLayout()
-        self.mode = QComboBox(); self.mode.addItems(["replay", "screen", "obs", "synthetic"])
-        self.mode.setCurrentText(engine.config.input_mode)
-        self.replay_path = QLineEdit(engine.config.replay_path)
-        self.interval = QSpinBox(); self.interval.setRange(1, 20); self.interval.setSuffix(" ×0.1s")
-        self.interval.setValue(max(1, int(engine.config.sample_interval_sec * 10)))
-        form.addRow("Input mode", self.mode)
-        form.addRow("Replay file (recorded match)", self.replay_path)
-        form.addRow("Frame sampling interval", self.interval)
-        lay.addLayout(form)
-        self.preview = QLabel("Preview: no source connected.\nRehearsal path: Replay mode with a recorded match video (.vision extra).")
-        self.preview.setMinimumHeight(180)
-        lay.addWidget(self.preview)
-        self.status_label = QLabel("status: idle")
-        lay.addWidget(self.status_label)
-        lay.addWidget(self._btn("Connect / Verify Source", self._connect))
-        lay.addWidget(self._btn("Run Synthetic Rehearsal Frames (10s)", self._synthetic))
-        root.addWidget(frame)
-
-    def _btn(self, text, fn):
-        b = QPushButton(text); b.clicked.connect(fn); return b
-
-    def _connect(self):
-        mode = self.mode.currentText()
-        path = self.replay_path.text().strip()
-        self.engine.config.input_mode = mode
-        self.engine.config.replay_path = path
-        if mode == "replay":
-            import os
-            ok = bool(path) and os.path.isfile(path)
-            self.engine.set_input_status({"name": f"replay: {path or '(none)'}", "connected": ok})
-            self.status_label.setText(f"replay file {'found' if ok else 'NOT FOUND — set a recorded match path'}")
-            self.preview.setText("Replay source ready. Press START on Dashboard, then use CLI/desktop replay processing.\n"
-                                 "Tip: `python -m tech_gamer_caster replay --file <match.mp4>` processes a full recording.")
-        elif mode == "screen":
-            self.engine.set_input_status({"name": "screen (Direct Capture)", "connected": False})
-            self.status_label.setText("Direct Capture uses MSS/Pillow (.vision extra) on Windows. "
-                                      "Window/display selection + live preview arrive with the capture worker (M2).")
-        elif mode == "obs":
-            self.engine.set_input_status({"name": "obs", "connected": self.engine.obs.connected})
-            self.status_label.setText("OBS mode: capture the game/OBS preview window via Direct Capture; "
-                                      "control + audio routing via OBS Integration page.")
-        else:
-            self.engine.set_input_status({"name": "synthetic (SIMULATION)", "connected": True})
-            self.status_label.setText("Synthetic rehearsal feed connected (labelled simulation).")
-
-    def _synthetic(self):
-        from ..capture.screen import SyntheticSource
-        if self.engine.state != "RUNNING":
-            self.engine.start()
-        self.engine.set_input_status({"name": "synthetic (SIMULATION)", "connected": True})
-        src = SyntheticSource(frames_total=30, killfeed_every=6, sample_interval_sec=0.0)
-        for frame in src.frames():
-            self.engine.process_frame(frame)
-        self.preview.setText("Synthetic rehearsal complete — see Dashboard commentary feed. "
-                             "(Simulated frames/TTS; not real gameplay.)")
-
+if PySide6 is not None:  # page modules need Qt; launcher checks before importing us
+    from .widgets import _card  # noqa: F401  (shared card factory)
+    from .dashboard_page import DashboardPage  # noqa: F401
+    from .input_page import InputPage  # noqa: F401
 
 class MatchControlPage(QWidget):
     def __init__(self, engine: CasterEngine):

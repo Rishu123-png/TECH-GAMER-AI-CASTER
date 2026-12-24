@@ -115,6 +115,21 @@ def make_handler(engine: CasterEngine):
                     result = engine.set_master_volume(float(body.get("value", 0.9)))
                 elif self.path == "/api/obs/test":
                     result = {"obs": engine.test_obs_connection()}
+                elif self.path == "/api/calibrate/apply":
+                    rois = {k: tuple(v) for k, v in (body.get("rois") or {}).items()}
+                    result = engine.recalibrate(
+                        rois=rois or None,
+                        threshold=body.get("threshold"))
+                elif self.path == "/api/calibrate/synthetic":
+                    from ..capture.screen import SyntheticSource
+                    from ..vision.calibration import analyze_frames, evaluate_frames
+                    frames = list(SyntheticSource(frames_total=60, killfeed_every=6,
+                                                  sample_interval_sec=0.0).frames())
+                    profile = analyze_frames(frames, rois=engine.config.vision.rois,
+                                             source="synthetic (web rehearsal)")
+                    ev = evaluate_frames(frames, rois=profile.rois, threshold=profile.threshold)
+                    result = {"profile": profile.to_dict(), "toml": profile.to_toml_snippet(),
+                              "detected_events": ev["total"], "events": ev["events"][:10]}
                 else:
                     self._send(404, {"error": "not found"}); return
                 self._send(200, result)

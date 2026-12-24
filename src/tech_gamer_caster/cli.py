@@ -96,6 +96,64 @@ def cmd_desktop(args) -> int:
     return desktop_main(engine)
 
 
+def cmd_calibrate(args) -> int:
+    """Analyse recorded/synthetic frames → per-ROI stats + suggested threshold."""
+    from .vision.calibration import analyze_frames, evaluate_frames
+    from .vision.roi import roi_map_ascii
+
+    cfg = AppConfig.load(getattr(args, "config", None))
+    if args.synthetic:
+        source = SyntheticSource(frames_total=args.frames, killfeed_every=6, sample_interval_sec=0.0)
+        label = "synthetic rehearsal frames (SIMULATION)"
+    else:
+        if not args.file:
+            print("calibrate needs --file <match.mp4> or --synthetic", file=sys.stderr)
+            return 2
+        source = ReplaySource(args.file, sample_interval_sec=args.interval,
+                              max_frames=args.frames or None)
+        label = f"replay file {args.file}"
+    try:
+        frames = list(source.frames())
+    except CaptureError as exc:
+        print(f"capture error: {exc}", file=sys.stderr)
+        return 2
+    if len(frames) < 3:
+        print(f"only {len(frames)} frame(s) sampled — recording too short or interval too large",
+              file=sys.stderr)
+        return 2
+    profile = analyze_frames(frames, rois=cfg.vision.rois, source=label)
+    print(f"CALIBRATION — {label}")
+    print(f"frames analyzed: {profile.frames_analyzed}")
+    print(roi_map_ascii(profile.rois))
+    print(f"{'ROI':<14} {'median':>8} {'p95':>8} {'max':>8}  (mean abs diff per consecutive frame)")
+    for name, st in profile.stats.items():
+        print(f"{name:<14} {st['median_diff']:>8.4f} {st['p95_diff']:>8.4f} {st['max_diff']:>8.4f}")
+    print(f"\nsuggested killfeed_diff_threshold = {profile.threshold:.4f}  (current {cfg.vision.killfeed_diff_threshold:.4f})")
+    print("rule: threshold must sit above idle noise (median) and below real popups (p95).")
+    ev = evaluate_frames(frames, rois=profile.rois, threshold=profile.threshold)
+    print(f"\ndetector timeline with suggested threshold: {ev['total']} event(s)")
+    for e in ev["events"][:20]:
+        print(f"  frame {e['frame']:>4}  {e['type']:<28} conf={e['confidence']}")
+    snippet = profile.to_toml_snippet()
+    print("\n--- paste into config/local.toml ---")
+    print(snippet)
+    if args.out:
+        from pathlib import Path
+        Path(args.out).write_text(snippet, encoding="utf-8")
+        print(f"wrote {args.out}")
+    return 0
+
+
+def cmd_roi_map(args) -> int:
+    from .vision.roi import roi_map_ascii
+    cfg = AppConfig.load(getattr(args, "config", None))
+    print(roi_map_ascii(cfg.vision.rois))
+    for name, roi in cfg.vision.rois.items():
+        print(f"{name:<14} x0={roi[0]:.2f} y0={roi[1]:.2f} x1={roi[2]:.2f} y1={roi[3]:.2f}")
+    print("Tune in config/local.toml [vision.rois] or via dashboards, then re-run `calibrate`.")
+    return 0
+
+
 def cmd_doctor(args) -> int:
     checks = {}
     for mod, label in [("PySide6", "desktop UI"), ("cv2", "OpenCV vision"),
@@ -145,6 +203,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     d = sub.add_parser("desktop", help="PySide6 desktop app (needs .[desktop])")
     d.set_defaults(func=cmd_desktop)
+
+    cal = sub.add_parser("calibrate", help="tune HUD ROIs/threshold from a recording (or --synthetic)")
+    cal.add_argument("--file", default=None, help="recorded match video (needs .[vision])")
+    cal.add_argument("--synthetic", action="store_true", help="use built-in synthetic rehearsal frames")
+    cal.add_argument("--frames", type=int, default=120)
+    cal.add_argument("--interval", type=float, default=0.5)
+    cal.add_argument("--out", default=None, help="also write TOML snippet to this path")
+    cal.set_defaults(func=cmd_calibrate)
+
+    rm = sub.add_parser("roi-map", help="print current HUD ROI layout as ASCII map")
+    rm.set_defaults(func=cmd_roi_map)
 
     doc = sub.add_parser("doctor", help="environment checks")
     doc.set_defaults(func=cmd_doctor)

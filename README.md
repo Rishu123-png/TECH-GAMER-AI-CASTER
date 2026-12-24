@@ -2,7 +2,7 @@
 
 **Free Fire ke liye dual-AI Hinglish commentary assistant** — Windows desktop application jo live gameplay observe karta hai, verified events detect karta hai, match memory maintain karta hai, aur do AI commentators (play-by-play + analyst) ki natural Hinglish baatcheet OBS → Kick stream mein bhejta hai.
 
-> **Status (honest): v0.1 core build.** Vision/match-memory/dual-caster brain/audio-queue/SQLite engine implemented hai aur 24 unit tests pass hote hain (stdlib-only core, kisi machine par bhi chalega). Desktop UI compile-checked hai lekin GUI/Windows par abhi launch-verify baaki hai. Groq, live TTS voices aur OBS routing ko real credentials + OBS recording se verify karna hoga — neeche checklist mein har item ka status diya hai. Koi feature "complete" isliye nahi mana gaya kyunki code likh diya; jo sandbox mein verify hua wahi pass mark hai.
+> **Status (honest): v0.1 core build.** Vision/match-memory/dual-caster brain/audio-queue/SQLite engine implemented hai aur 40 unit tests pass hote hain (stdlib-only core, kisi machine par bhi chalega). Desktop UI compile-checked hai lekin GUI/Windows par abhi launch-verify baaki hai. Groq, live TTS voices aur OBS routing ko real credentials + OBS recording se verify karna hoga — neeche checklist mein har item ka status diya hai. Koi feature "complete" isliye nahi mana gaya kyunki code likh diya; jo sandbox mein verify hua wahi pass mark hai.
 
 ---
 
@@ -37,6 +37,27 @@ pip install -e ".[desktop,vision,obs,tts,audio]"
 tgac-desktop
 # ya: python -m tech_gamer_caster desktop
 ```
+
+### 4b) Windows one-shot setup (double-click)
+`scripts\setup_windows.bat` double-click karo — venv banega, saare extras install honge,
+`config\local.toml` defaults se banegi, aur `doctor` check chalega. Phir `scripts\run_desktop.py`
+se app kholo. (Manual setup upar §4 mein hai; dono kaam same karte hain.)
+
+### 4c) Windows .exe banana (PyInstaller)
+```powershell
+pip install -e ".[desktop,vision,obs,tts,audio,packaging]"
+python scripts\build_exe.py            # → dist\TECH-GAMER-AI-CASTER\TECH-GAMER-AI-CASTER.exe
+python scripts\build_exe.py --dry-run  # bina build kiye command check
+```
+Poora `dist\TECH-GAMER-AI-CASTER\` folder zip karke kisi bhi Windows PC par chalega (folder mode = Qt plugins reliable). PyInstaller cross-compile nahi karta — .exe Windows par hi banta hai.
+
+### 4d) HUD calibration (kill-feed detection tune karna)
+```bash
+python -m tech_gamer_caster roi-map                       # current ROI layout
+python -m tech_gamer_caster calibrate --file match.mp4 --out config/local.toml
+```
+Poori guide: [docs/CALIBRATION_GUIDE.md](docs/CALIBRATION_GUIDE.md). Desktop app ke
+Input Manager page aur web dashboard mein bhi live ROI sliders hain (restart nahi chahiye).
 
 ### 5) Environment check
 ```bash
@@ -106,7 +127,11 @@ docs/ROADMAP_AND_CHECKLIST.md   milestone status + 20-point release checklist
 ```
 
 Dependencies core ke liye **zero** hain (stdlib only). Heavy cheezein optional extras mein hain:
-`.[desktop,vision,ocr,tts,audio,obs,dev]`
+`.[desktop,vision,ocr,tts,audio,obs,packaging,dev]`
+
+Windows helpers: `scripts/setup_windows.bat` (one-shot setup), `scripts/build_exe.bat`
+(PyInstaller .exe), `scripts/run_desktop.py` / `run_web.py` (bina install ke launch).
+PyInstaller spec: `packaging/tech_gamer_caster.spec`.
 
 ---
 
@@ -149,11 +174,11 @@ OBS setup: OBS → Tools → WebSocket Server Settings → enable, port 4455, pa
 ## Testing
 
 ```bash
-PYTHONPATH=src python3 -m unittest discover -s tests -v   # 24 tests, stdlib only
+PYTHONPATH=src python3 -m unittest discover -s tests -v   # 40 tests, stdlib only
 python -m tech_gamer_caster doctor                        # deps/provider status
 ```
 
-Covered: vision ROI-diff (identical frame = no event, kill-feed change = event, kabhi naam invent nahi), validator thresholds, match-memory isolation/dedup, template brain (generic vs verified name, Haryanvi off, muted caster silent), orchestrator (unverified suppress, silence window, cooldown, emergency bypass), audio queue (strict no-overlap ordering, emergency drop), DB round-trip + secret-write rejection, log redaction, OBS auth hash, engine end-to-end, web API.
+Covered: HUD ROI calibration profiles + custom-ROI detection, packaging dry-run/spec, vision ROI-diff (identical frame = no event, kill-feed change = event, kabhi naam invent nahi), validator thresholds, match-memory isolation/dedup, template brain (generic vs verified name, Haryanvi off, muted caster silent), orchestrator (unverified suppress, silence window, cooldown, emergency bypass), audio queue (strict no-overlap ordering, emergency drop), DB round-trip + secret-write rejection, log redaction, OBS auth hash, engine end-to-end, web API.
 
 ---
 

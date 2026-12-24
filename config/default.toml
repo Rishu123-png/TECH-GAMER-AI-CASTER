@@ -28,6 +28,13 @@ event_cooldown_sec = 4.0
 multi_engagement_window_sec = 20.0
 multi_engagement_count = 3
 
+# HUD regions as frame fractions (x0,y0,x1,y1). Tune with:
+#   python -m tech_gamer_caster calibrate --file match.mp4 --out config/local.toml
+[vision.rois]
+killfeed = [0.62, 0.02, 0.99, 0.30]
+player_count = [0.01, 0.02, 0.20, 0.14]
+zone = [0.35, 0.02, 0.62, 0.16]
+
 [audio]
 master_volume = 0.9
 tts_provider = "null"          # null = simulated (no sound) | windows | edge

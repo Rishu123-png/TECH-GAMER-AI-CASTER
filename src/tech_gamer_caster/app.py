@@ -76,6 +76,40 @@ class CasterEngine:
     def rebuild_provider(self) -> None:
         self.orchestrator.provider = self._build_provider()
 
+    # -- HUD ROI calibration -------------------------------------------------
+    def recalibrate(self, rois: dict | None = None, threshold: float | None = None) -> dict:
+        """Apply tuned HUD ROIs / kill-feed threshold live (no restart).
+
+        Invalid ROIs are rejected with an error snapshot field instead of
+        crashing the engine — tuning sliders must never kill a broadcast.
+        """
+        with self._lock:
+            from .vision.roi import validate_rois
+            merged = dict(self.config.vision.rois)
+            try:
+                if rois:
+                    merged.update(rois)
+                    merged = validate_rois(merged)
+                if threshold is not None:
+                    if not (0.005 <= float(threshold) <= 0.5):
+                        raise ValueError("killfeed_diff_threshold must be within 0.005..0.5")
+            except (ValueError, TypeError) as exc:
+                self.last_error = f"calibration rejected: {exc}"
+                log.warning("%s", self.last_error)
+                return {**self.snapshot(), "calibration_error": str(exc)}
+            self.config.vision.rois = merged
+            self.detector.rois = merged
+            if threshold is not None:
+                self.config.vision.killfeed_diff_threshold = float(threshold)
+                self.detector.s.killfeed_diff_threshold = float(threshold)
+            self.detector.reset()
+            self.last_error = None
+            self.db.audit(self.session_id, "roi_recalibrated",
+                          f"rois={merged} threshold={self.config.vision.killfeed_diff_threshold}")
+            log.info("ROI calibration applied: %s thr=%.4f", merged,
+                     self.config.vision.killfeed_diff_threshold)
+            return {**self.snapshot(), "calibration_error": None}
+
     # -- match lifecycle ---------------------------------------------------------
     def start_match(self, tournament_name="", match_name="", match_number=None) -> dict:
         with self._lock:
@@ -264,10 +298,11 @@ class CasterEngine:
             self.mixer.start()
             was_muted, was_emergency = profile.muted, self.config.audio.emergency_muted
             profile.muted, self.config.audio.emergency_muted = False, False
-            ok = self.mixer.enqueue(type("L", (), {
-                "speaker": caster_id,
-                "text": f"Test audio. Main {profile.display_name} hoon, meri awaaz bilkul saaf aa rahi hai!",
-                "event_type": None, "timestamp": time.time(), "est_duration_sec": 3.0})())
+            from .models import CommentaryLine
+            ok = self.mixer.enqueue(CommentaryLine(
+                speaker=caster_id,
+                text=f"Test audio. Main {profile.display_name} hoon, meri awaaz bilkul saaf aa rahi hai!",
+                event_type=None, est_duration_sec=3.0))
             profile.muted, self.config.audio.emergency_muted = was_muted, was_emergency
             return {**self.snapshot(), "test_queued": bool(ok)}
 
@@ -312,8 +347,11 @@ class CasterEngine:
             },
             "vision_settings": {
                 "confidence_threshold": self.config.vision.confidence_threshold,
+                "killfeed_diff_threshold": self.config.vision.killfeed_diff_threshold,
                 "sample_interval_sec": self.config.vision.sample_interval_sec,
+                "rois": {k: list(v) for k, v in self.config.vision.rois.items()},
             },
+            "latencies_ms": [round(float(x), 1) for x in list(self._latencies)[-30:]],
             "history": self.db.list_sessions(5),
         }
 

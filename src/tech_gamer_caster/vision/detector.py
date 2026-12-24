@@ -74,9 +74,14 @@ ZONE_ROI = (0.35, 0.02, 0.65, 0.16)
 
 
 class EventDetector:
-    def __init__(self, settings: VisionSettings | None = None, ocr: OCRProvider | None = None):
+    def __init__(self, settings: VisionSettings | None = None, ocr: OCRProvider | None = None,
+                 rois: dict | None = None):
+        from .roi import validate_rois
         self.s = settings or VisionSettings()
         self.ocr = ocr
+        # Tunable HUD regions (calibration). Falls back to shipped defaults,
+        # and to the module constants if a profile is somehow partial.
+        self.rois = validate_rois(rois if rois is not None else getattr(self.s, "rois", None))
         self._prev_killfeed: bytes | None = None
         self._prev_zone: bytes | None = None
         self._last_player_count: int | None = None
@@ -97,8 +102,8 @@ class EventDetector:
         self._frames_seen += 1
         events: list[GameEvent] = []
 
-        killfeed = roi_bytes(frame, *KILLFEED_ROI)
-        zone = roi_bytes(frame, *ZONE_ROI)
+        killfeed = roi_bytes(frame, *self.rois["killfeed"])
+        zone = roi_bytes(frame, *self.rois["zone"])
 
         # --- OCR-driven facts (player count / Booyah / names) ----------
         ocr_text, count = "", None

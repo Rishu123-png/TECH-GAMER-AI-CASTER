@@ -109,6 +109,17 @@ class CommentarySettings:
     unverified_announcements: bool = False  # blueprint default: OFF, never announce shaky events
 
 
+# Default HUD regions as (x0, y0, x1, y1) fractions of frame width/height.
+# These are STARTING guesses for a typical Free Fire HUD layout — every
+# streamer's resolution/HUD-edit differs, which is exactly why the
+# calibration tooling (vision/calibration.py, `calibrate` CLI) exists.
+DEFAULT_ROIS: dict[str, tuple[float, float, float, float]] = {
+    "killfeed": (0.62, 0.02, 0.99, 0.30),
+    "player_count": (0.01, 0.02, 0.20, 0.14),
+    "zone": (0.35, 0.02, 0.62, 0.16),
+}
+
+
 @dataclass
 class VisionSettings:
     confidence_threshold: float = 0.70  # min confidence to announce
@@ -118,6 +129,17 @@ class VisionSettings:
     event_cooldown_sec: float = 4.0         # duplicate-event suppression window
     multi_engagement_window_sec: float = 20.0
     multi_engagement_count: int = 3
+    # Tunable HUD regions {(name): (x0,y0,x1,y1) fractions}. Editable via
+    # calibration CLI / dashboards / config [vision.rois]. Detector uses
+    # "killfeed", "player_count" (OCR), "zone" keys.
+    rois: dict = field(default_factory=lambda: dict(DEFAULT_ROIS))
+
+    def roi(self, name: str) -> tuple[float, float, float, float]:
+        raw = self.rois.get(name) or DEFAULT_ROIS.get(name) or (0.0, 0.0, 1.0, 1.0)
+        vals = tuple(float(v) for v in raw)
+        if len(vals) != 4:
+            return DEFAULT_ROIS.get(name, (0.0, 0.0, 1.0, 1.0))
+        return vals  # type: ignore[return-value]
 
 
 @dataclass

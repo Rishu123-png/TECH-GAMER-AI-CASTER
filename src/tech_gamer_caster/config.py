@@ -80,6 +80,16 @@ class AppConfig:
         for key in ("input_mode", "replay_path", "db_path", "sample_interval_sec"):
             if key in top:
                 setattr(self, key, top[key])
+        # [vision.rois] — calibration profiles land here (see `calibrate` CLI)
+        rois = (data.get("vision") or {}).get("rois")
+        if isinstance(rois, dict) and rois:
+            try:
+                from .vision.roi import validate_rois
+                self.vision.rois = validate_rois(rois)
+            except Exception as exc:
+                from .models import DEFAULT_ROIS
+                self.vision.rois = dict(DEFAULT_ROIS)  # section() may have set raw invalid values
+                log.warning("invalid [vision.rois] in config (%s); keeping default ROIs", exc)
         for cid, vals in ((data.get("casters") or {}).items()):
             if cid in self.casters:
                 for key, val in (vals or {}).items():
