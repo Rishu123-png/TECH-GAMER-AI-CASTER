@@ -10,6 +10,7 @@ Usage:
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -64,6 +65,16 @@ class AppConfig:
             candidates.append(Path(path))
         elif os.environ.get("TECH_GAMER_CONFIG"):
             candidates.append(Path(os.environ["TECH_GAMER_CONFIG"]))
+        if getattr(sys, "frozen", False):
+            # PyInstaller onedir: bundled config lives under the exe dir
+            # (or _internal/); CWD is wherever the user launched from.
+            exe_dir = Path(sys.executable).resolve().parent
+            candidates += [exe_dir / "config" / "local.toml",
+                           exe_dir / "config" / "default.toml",
+                           exe_dir / "_internal" / "config" / "default.toml"]
+            meipass = getattr(sys, "_MEIPASS", None)
+            if meipass:
+                candidates.append(Path(meipass) / "config" / "default.toml")
         candidates += [Path("config/local.toml"), Path("config/default.toml")]
         for cand in candidates:
             if cand.is_file():
