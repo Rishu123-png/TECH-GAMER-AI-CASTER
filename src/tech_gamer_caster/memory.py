@@ -12,6 +12,12 @@ from .models import CommentaryLine, EventType, GameEvent, VisionSettings
 
 
 class MatchMemory:
+    # Long-session bounds: retain the recent window in RAM while lifetime
+    # counters (event_counts) keep totals exact for MatchState/director.
+    MAX_RETAINED_EVENTS = 1000
+    MAX_COUNT_HISTORY = 1000
+    MAX_COMMENTARY = 500
+
     def __init__(self, cooldown_sec: float = 4.0):
         self.session_id: int | None = None
         self.tournament_name = ""
@@ -27,6 +33,7 @@ class MatchMemory:
         self.last_event_at: float | None = None
         self._cooldown_sec = cooldown_sec
         self._last_by_key: dict[str, float] = {}
+        self.event_counts: dict[str, int] = {}   # lifetime per-type totals (survive retention trim)
 
     # -- lifecycle ----------------------------------------------------------
     def start_match(self, session_id, tournament_name, match_name, match_number) -> None:
@@ -40,6 +47,7 @@ class MatchMemory:
         self.events.clear()
         self.commentary.clear()
         self.player_count_history.clear()
+        self.event_counts = {}
         self.last_speaker = None
         self.last_commentary_at = None
         self.last_event_at = None
@@ -64,9 +72,14 @@ class MatchMemory:
             return False
         self._last_by_key[self._key(event)] = event.timestamp
         self.events.append(event)
+        self.event_counts[event.type.value] = self.event_counts.get(event.type.value, 0) + 1
+        if len(self.events) > self.MAX_RETAINED_EVENTS:
+            del self.events[: len(self.events) - self.MAX_RETAINED_EVENTS]
         self.last_event_at = event.timestamp
         if event.player_count is not None:
             self.player_count_history.append((event.timestamp, event.player_count))
+            if len(self.player_count_history) > self.MAX_COUNT_HISTORY:
+                del self.player_count_history[: len(self.player_count_history) - self.MAX_COUNT_HISTORY]
         if event.type == EventType.FINAL_ZONE:
             self.phase = "final_zone"
         elif event.type == EventType.BOOYAH:
@@ -79,6 +92,8 @@ class MatchMemory:
 
     def add_commentary(self, line: CommentaryLine) -> None:
         self.commentary.append(line)
+        if len(self.commentary) > self.MAX_COMMENTARY:
+            del self.commentary[: len(self.commentary) - self.MAX_COMMENTARY]
         self.last_speaker = line.speaker
         self.last_commentary_at = line.timestamp
 
@@ -207,6 +222,8 @@ class MatchMemory:
             "uncertain_count": len(uncertain_refs),
             "unknown": unknown,
             "verified_names": sorted(self.verified_identity_set()),
+            "event_counts": dict(self.event_counts),
+            "retained_events": len(self.events),
         }
 
     def recent_commentary_texts(self, n: int = 6) -> list[str]:
