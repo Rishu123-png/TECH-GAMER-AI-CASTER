@@ -96,6 +96,17 @@ class EventDetector:
         self._last_zone_timer: int | None = None
         self.last_feed_entries: list[dict] = []
         self._booyah_seen = False
+        # OCR-confidence layer state
+        self.last_ocr_words: list[dict] = []        # diagnostics (capped)
+        self.last_ocr_latency_ms: float | None = None
+        self._ocr_latency_samples: list[float] = []
+        self.pending_names: list[dict] = []         # mid-confidence names awaiting confirmation
+        self.rejected_names: list[dict] = []        # names refused by the confidence gate
+        self._pending: dict[str, dict] = {}         # key -> sighting tracker
+        self._announced_feed: dict[str, float] = {} # key -> last fired-at (repeat suppression)
+        self._ocr_frame_counter = 0
+        self._match_start_emitted = False
+        self._recent_ocr_reads: list[dict] = []     # raw evidence ring (text + ts + latency)
 
     def reset(self) -> None:
         self._prev_killfeed = None
@@ -111,13 +122,119 @@ class EventDetector:
         self._last_zone_timer = None
         self.last_feed_entries = []
         self._booyah_seen = False
+        self.last_ocr_words = []
+        self.last_ocr_latency_ms = None
+        self._ocr_latency_samples.clear()
+        self.pending_names = []
+        self.rejected_names = []
+        self._pending.clear()
+        self._announced_feed.clear()
+        self._ocr_frame_counter = 0
+        self._match_start_emitted = False
+        self._recent_ocr_reads.clear()
+
+    @property
+    def ocr_latency_avg_ms(self) -> float:
+        s = self._ocr_latency_samples
+        return round(sum(s) / len(s), 1) if s else 0.0
 
     @property
     def ocr_name(self) -> str:
         return getattr(self.ocr, "name", "none") if self.ocr is not None else "none"
 
+    # -- OCR plumbing ---------------------------------------------------------
+    def _run_ocr(self, frame: Frame):
+        """Run OCR once, returning (text, count, words_or_None).
+
+        Word-aware providers (read_hud_words) give per-word confidences;
+        legacy providers (read_hud only, e.g. test doubles) return
+        words=None meaning "confidence unknown". Latency is measured here
+        around the actual call.
+        """
+        t0 = time.time()
+        words_fn = getattr(self.ocr, "read_hud_words", None)
+        if callable(words_fn):
+            try:
+                result = words_fn(frame)
+                self.last_ocr_latency_ms = round((time.time() - t0) * 1000, 1)
+                self._ocr_latency_samples.append(self.last_ocr_latency_ms)
+                self._ocr_latency_samples = self._ocr_latency_samples[-30:]
+                return (getattr(result, "text", "") or "",
+                        getattr(result, "player_count", None),
+                        getattr(result, "words", None))
+            except Exception:
+                pass  # fall through to legacy/empty below
+        try:
+            text, count = self.ocr.read_hud(frame)
+        except Exception:
+            text, count = "", None
+        self.last_ocr_latency_ms = round((time.time() - t0) * 1000, 1)
+        self._ocr_latency_samples.append(self.last_ocr_latency_ms)
+        self._ocr_latency_samples = self._ocr_latency_samples[-30:]
+        return text or "", count, None
+
+    @staticmethod
+    def _feed_key(killer, victim, action) -> str:
+        return f"{(killer or '').lower()}->{(victim or '').lower()}:{action}"
+
+    def _reject_name(self, entry, now: float, reason: str) -> None:
+        self.rejected_names.append({
+            "killer": entry.killer, "victim": entry.victim, "action": entry.action,
+            "ocr_confidence": entry.ocr_confidence, "reason": reason,
+            "raw": entry.raw_line[:120], "at": now})
+        self.rejected_names = self.rejected_names[-10:]
+
+    def _name_gate(self, entry, now: float) -> tuple[bool, str]:
+        """Decide whether a parsed feed entry may become a named event.
+
+        Returns (fire, reason). Confidence-less entries (parser prior)
+        keep the legacy single-frame behaviour. Entries WITH OCR
+        confidence must clear the min-confidence floor and either a
+        single high-confidence read or repeated sightings in the window.
+        Repeat suppression applies to every path: a confirmed entry fires
+        once, not on every frame its feed line persists.
+        """
+        key = self._feed_key(entry.killer, entry.victim, entry.action)
+        last_fired = self._announced_feed.get(key)
+        if last_fired is not None and now - last_fired < self.s.feed_repeat_suppress_sec:
+            return False, "repeat_suppressed"
+        if entry.ocr_confidence is None:
+            return True, "parser_prior_single_frame"
+        if entry.ocr_confidence < self.s.ocr_name_min_confidence:
+            self._reject_name(entry, now,
+                              f"ocr_confidence {entry.ocr_confidence:.2f} < "
+                              f"min {self.s.ocr_name_min_confidence:.2f}")
+            return False, "rejected_low_ocr_confidence"
+        # expire stale pending sightings outside the confirm window
+        pend = self._pending.get(key)
+        if pend is None or now - pend["first_seen_at"] > self.s.name_confirm_window_sec:
+            pend = {"count": 0, "first_seen_at": now, "conf_sum": 0.0, "entry": entry}
+            self._pending[key] = pend
+        pend["count"] += 1
+        pend["conf_sum"] += entry.ocr_confidence
+        pend["entry"] = entry
+        if entry.ocr_confidence >= self.s.name_single_frame_confidence:
+            return True, "single_high_confidence_read"
+        if pend["count"] >= max(1, self.s.name_confirmations):
+            return True, f"confirmed_over_{pend['count']}_frames"
+        return False, f"pending_confirmation_{pend['count']}/{self.s.name_confirmations}"
+
+    def _refresh_pending_readout(self, now: float) -> None:
+        out = []
+        for key, pend in list(self._pending.items()):
+            if now - pend["first_seen_at"] > self.s.name_confirm_window_sec:
+                del self._pending[key]
+                continue
+            e = pend["entry"]
+            out.append({"killer": e.killer, "victim": e.victim, "action": e.action,
+                        "sightings": pend["count"],
+                        "avg_ocr_confidence": round(pend["conf_sum"] / max(1, pend["count"]), 3),
+                        "first_seen_at": pend["first_seen_at"]})
+        self.pending_names = out
+
     def detect(self, frame: Frame, now: float | None = None) -> list[GameEvent]:
-        from .killfeed import parse_killfeed_text, parse_zone_timer
+        from .killfeed import (parse_killfeed_text, parse_killfeed_words,
+                               parse_zone_timer)
         now = frame.timestamp or (now if now is not None else time.time())
         self._frames_seen += 1
         events: list[GameEvent] = []
@@ -128,28 +245,74 @@ class EventDetector:
         diff_fired = diff >= self.s.killfeed_diff_threshold
 
         # --- OCR: read the actual HUD text (names / count / timer / booyah) ---
-        ocr_text, count = "", None
-        if self.ocr is not None:
-            try:
-                ocr_text, count = self.ocr.read_hud(frame)
-            except Exception:
-                ocr_text, count = "", None
-        self.last_ocr_text = ocr_text
-        self.last_ocr_at = now
-        self.last_player_count_read = count
-        feed_entries = parse_killfeed_text(ocr_text) if ocr_text else []
+        # Words carry engine confidences when available; the kill-feed
+        # parser attaches them per name (see vision/killfeed.py). When
+        # ocr_every_n_frames > 1, skipped frames keep the last readout
+        # values untouched (staleness stays visible via last_ocr_at).
+        ocr_text, count, ocr_words = "", None, None
+        run_ocr = self.ocr is not None
+        if run_ocr and self.s.ocr_every_n_frames > 1:
+            self._ocr_frame_counter += 1
+            run_ocr = (self._ocr_frame_counter % self.s.ocr_every_n_frames == 0)
+        if run_ocr:
+            ocr_text, count, ocr_words = self._run_ocr(frame)
+            self.last_ocr_text = ocr_text
+            self.last_ocr_at = now
+            self.last_player_count_read = count
+            self.last_ocr_words = [w.to_dict() for w in (ocr_words or [])][:40]
+            self._recent_ocr_reads.append({
+                "at": now, "text_tail": ocr_text[-160:], "words": len(ocr_words or []),
+                "latency_ms": self.last_ocr_latency_ms})
+            self._recent_ocr_reads = self._recent_ocr_reads[-10:]
+        feed_entries = []
+        if ocr_words:
+            # Word-aware engines: the kill-feed ROI is the evidence region.
+            # Words outside it never form feed entries, and there is no
+            # raw-text fallback (bbox-less engines use the legacy path).
+            feed_entries = parse_killfeed_words(ocr_words, frame.width, frame.height,
+                                                self.rois["killfeed"], "killfeed")
+        elif ocr_text:
+            feed_entries = parse_killfeed_text(ocr_text)
         self.last_feed_entries = [
             {"killer": e.killer, "victim": e.victim, "action": e.action,
-             "confidence": e.confidence, "raw": e.raw_line} for e in feed_entries]
+             "confidence": e.confidence, "ocr_confidence": e.ocr_confidence,
+             "confidence_source": e.confidence_source, "raw": e.raw_line}
+            for e in feed_entries]
         zone_timer = parse_zone_timer(ocr_text) if ocr_text else None
-        self.last_zone_timer = zone_timer
+        if run_ocr:
+            self.last_zone_timer = zone_timer
+
+        count_ocr_conf = None
+        if ocr_words and count is not None:
+            for w in ocr_words:
+                if w.confidence is not None and any(c.isdigit() for c in w.text):
+                    count_ocr_conf = w.confidence
+                    break
 
         if count is not None and count != self._last_player_count:
+            # Match-start heuristic: the FIRST plausible alive-count read of
+            # a session. Labelled as inference from evidence, never as a
+            # read start-screen banner (we have no verified start cue yet).
+            if (self._last_player_count is None and count >= 40
+                    and not self._match_start_emitted):
+                self._match_start_emitted = True
+                hs_meta = {"heuristic": "first_player_count_read"}
+                if count_ocr_conf is not None:
+                    hs_meta["ocr_confidence"] = count_ocr_conf
+                events.append(GameEvent(
+                    type=EventType.MATCH_START, confidence=0.72,
+                    evidence=f"first HUD player-count read ({count} alive) — "
+                             "match appears started (heuristic)",
+                    player_count=count, timestamp=now, source="vision",
+                    metadata=hs_meta))
+            pc_meta = {"ocr_text_tail": ocr_text[-80:]}
+            if count_ocr_conf is not None:
+                pc_meta["ocr_confidence"] = count_ocr_conf
             events.append(GameEvent(
                 type=EventType.PLAYER_COUNT_CHANGE, confidence=0.9,
                 evidence=f"HUD player count changed to {count} (OCR)",
                 player_count=count, timestamp=now, source="vision",
-                metadata={"ocr_text_tail": ocr_text[-80:]}))
+                metadata=pc_meta))
             if count <= 10 and (self._last_player_count is None or self._last_player_count > 10):
                 events.append(GameEvent(
                     type=EventType.FINAL_ZONE, confidence=0.9,
@@ -158,31 +321,80 @@ class EventDetector:
             self._last_player_count = count
 
         if "booyah" in ocr_text.lower() and not self._booyah_seen:
-            self._booyah_seen = True
-            events.append(GameEvent(
-                type=EventType.BOOYAH, confidence=0.95,
-                evidence="Booyah victory text read by OCR", timestamp=now, source="vision"))
+            booyah_conf = None
+            if ocr_words:
+                for w in ocr_words:
+                    if "booyah" in (w.text or "").lower():
+                        booyah_conf = w.confidence
+                        break
+            if booyah_conf is not None and booyah_conf < self.s.ocr_name_min_confidence:
+                self.rejected_names.append({
+                    "killer": None, "victim": None, "action": "booyah",
+                    "ocr_confidence": booyah_conf,
+                    "reason": f"booyah word ocr_confidence {booyah_conf:.2f} too low",
+                    "raw": "BOOYAH", "at": now})
+                self.rejected_names = self.rejected_names[-10:]
+            else:
+                self._booyah_seen = True
+                b_meta = {}
+                b_conf = 0.95
+                if booyah_conf is not None:
+                    from .killfeed import ocr_event_confidence
+                    b_meta["ocr_confidence"] = booyah_conf
+                    b_conf = max(0.85, ocr_event_confidence(booyah_conf))
+                events.append(GameEvent(
+                    type=EventType.BOOYAH, confidence=b_conf,
+                    evidence="Booyah victory text read by OCR", timestamp=now,
+                    source="vision", metadata=b_meta))
+                # A Booyah screen implies the match is over — labelled
+                # inference chained from the verified Booyah read above.
+                events.append(GameEvent(
+                    type=EventType.MATCH_END, confidence=0.9,
+                    evidence="Booyah screen implies match end (inference from verified Booyah text)",
+                    timestamp=now, source="vision",
+                    metadata={"inferred_from": "booyah", **b_meta}))
 
         # --- Named feed events from OCR (real player names, when read) ----------
+        # Every entry first passes the name gate: OCR-confidence floor,
+        # single-frame high-confidence shortcut OR multi-frame confirmation,
+        # and once-only firing per feed line (see _name_gate).
         named_fired = False
         for entry in feed_entries:
+            fire, gate_reason = self._name_gate(entry, now)
+            if not fire:
+                continue
             conf = entry.confidence
             if diff_fired:
-                conf = max(conf, 0.88)  # visual change + readable names agree
+                if entry.ocr_confidence is None:
+                    conf = max(conf, 0.88)  # legacy: visual change + names agree
+                else:
+                    conf = min(0.97, conf + 0.04)  # small corroboration bonus
             if entry.killer and entry.victim:
                 evidence = f"kill feed: {entry.killer} -> {entry.victim} ({entry.action}, OCR)"
             elif entry.victim:
                 evidence = f"kill feed: {entry.victim} {entry.action} (OCR)"
             else:
                 evidence = f"kill feed: {entry.killer} {entry.action} (OCR)"
+            if entry.ocr_confidence is not None:
+                evidence += f" ocr_conf={entry.ocr_confidence:.2f}"
+            meta = {"killer": entry.killer, "action": entry.action,
+                    "ocr_line": entry.raw_line[:120],
+                    "ocr_confidence": entry.ocr_confidence,
+                    "confidence_source": entry.confidence_source,
+                    "killer_confidence": entry.killer_confidence,
+                    "victim_confidence": entry.victim_confidence,
+                    "gate": gate_reason, "killfeed_diff": round(diff, 4)}
             events.append(GameEvent(
                 type=EventType.KNOCK_DOWN if entry.action == "knock" else EventType.CONFIRMED_ELIMINATION,
                 confidence=round(min(conf, 0.97), 3), evidence=evidence,
                 player_name=entry.victim, timestamp=now, source="vision",
-                metadata={"killer": entry.killer, "action": entry.action,
-                          "ocr_line": entry.raw_line[:120]}))
+                metadata=meta))
+            key = self._feed_key(entry.killer, entry.victim, entry.action)
+            self._announced_feed[key] = now
+            self._pending.pop(key, None)
             named_fired = True
             self._killfeed_times.append(now)
+        self._refresh_pending_readout(now)
 
         # --- Generic kill-feed change (ROI diff) when OCR gave no names ---------
         if diff_fired and not named_fired:
@@ -205,10 +417,16 @@ class EventDetector:
         # --- Zone timer from OCR ---------------------------------------------------
         if zone_timer is not None and (self._last_zone_timer is None
                                        or abs(zone_timer - self._last_zone_timer) >= 5):
+            zt_meta = {"zone_timer_sec": zone_timer}
+            if ocr_words:
+                for w in ocr_words:
+                    if w.confidence is not None and ":" in (w.text or ""):
+                        zt_meta["ocr_confidence"] = w.confidence
+                        break
             events.append(GameEvent(
                 type=EventType.SAFE_ZONE_CHANGE, confidence=0.85,
                 evidence=f"zone shrinking in {zone_timer // 60}:{zone_timer % 60:02d} (OCR timer)",
-                timestamp=now, source="vision", metadata={"zone_timer_sec": zone_timer}))
+                timestamp=now, source="vision", metadata=zt_meta))
         if zone_timer is not None:
             self._last_zone_timer = zone_timer
 

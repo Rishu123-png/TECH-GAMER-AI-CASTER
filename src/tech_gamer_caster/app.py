@@ -274,7 +274,12 @@ class CasterEngine:
             return self.snapshot()
 
     def vision_readout(self) -> dict:
-        """What the screen last said — proof of real reading for dashboards."""
+        """What the screen last said — proof of real reading for dashboards.
+
+        Includes the OCR-confidence layer: last words with confidences,
+        names pending multi-frame confirmation, names rejected by the
+        confidence gate, and a short raw-evidence ring (text + timestamp
+        + latency per read)."""
         d = self.detector
         return {
             "ocr_provider": d.ocr_name,
@@ -285,6 +290,17 @@ class CasterEngine:
             "zone_timer_sec": d.last_zone_timer,
             "feed_entries": d.last_feed_entries,
             "frames_seen": d._frames_seen,
+            "ocr_latency_ms": d.last_ocr_latency_ms,
+            "ocr_latency_avg_ms": d.ocr_latency_avg_ms,
+            "last_ocr_words": d.last_ocr_words,
+            "pending_names": d.pending_names,
+            "rejected_names": d.rejected_names,
+            "recent_ocr_reads": d._recent_ocr_reads[-5:],
+            "name_gate": {
+                "min_confidence": self.config.vision.ocr_name_min_confidence,
+                "single_frame_confidence": self.config.vision.name_single_frame_confidence,
+                "confirmations": self.config.vision.name_confirmations,
+            },
         }
 
     # -- match lifecycle ---------------------------------------------------------

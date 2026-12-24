@@ -138,6 +138,20 @@ class VisionSettings:
     #   "auto"     -> PaddleOCR if installed, else Tesseract if present, else none
     #   "paddle" | "tesseract" | "none"
     ocr_provider: str = "auto"
+    # OCR-confidence gates for PLAYER NAMES (distinct from event confidence):
+    # below min -> name rejected outright; at/above single-frame -> one read
+    # is enough; in between -> must be read in `name_confirmations` frames
+    # within the window before it may be announced. Engines that report no
+    # confidence (legacy text path) fall back to the parser prior.
+    ocr_name_min_confidence: float = 0.50
+    name_single_frame_confidence: float = 0.90
+    name_confirmations: int = 2
+    name_confirm_window_sec: float = 4.0
+    # A confirmed feed entry fires once; suppress repeats of the same
+    # (killer, victim, action) for this long (feed lines persist seconds).
+    feed_repeat_suppress_sec: float = 12.0
+    # Run OCR every Nth sampled frame (ROI-diffs still run every frame).
+    ocr_every_n_frames: int = 1
 
     def roi(self, name: str) -> tuple[float, float, float, float]:
         raw = self.rois.get(name) or DEFAULT_ROIS.get(name) or (0.0, 0.0, 1.0, 1.0)

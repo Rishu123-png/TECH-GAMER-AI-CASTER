@@ -1,6 +1,14 @@
 """OCR providers.
 
-``read_hud(frame) -> (text, player_count_or_None)``
+Two layers:
+
+* Legacy ``read_hud(frame) -> (text, player_count_or_None)`` — kept for
+  compatibility with simple test doubles.
+* ``read_hud_words(frame) -> OcrResult`` — the real reading surface: every
+  recognised word carries the engine's **own confidence** and bounding
+  box. The detector/parser use these to decide whether a player name may
+  be announced; OCR confidence is never silently replaced by a constant
+  when the engine actually reported one.
 
 The detector only ever attaches a player name / count to an event when
 this layer actually read it. ``NullOCR`` (default) reads nothing, which
@@ -12,6 +20,8 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from typing import TYPE_CHECKING
@@ -37,9 +47,51 @@ def parse_player_count(text: str) -> int | None:
     return None
 
 
+@dataclass
+class OcrWord:
+    """One recognised token with the engine's own confidence + box.
+
+    ``confidence`` is 0..1 as reported by the engine (Paddle probability /
+    Tesseract TSV conf÷100), or None when the engine/path gives none.
+    ``bbox`` is (x0, y0, x1, y1) in full-frame pixels when known.
+    ``roi`` names the HUD region the word was read from (tesseract path).
+    """
+    text: str
+    confidence: float | None = None
+    bbox: tuple[float, float, float, float] | None = None
+    roi: str = ""
+
+    def to_dict(self) -> dict:
+        return {"text": self.text,
+                "confidence": None if self.confidence is None else round(self.confidence, 3),
+                "bbox": [round(v, 1) for v in self.bbox] if self.bbox else None,
+                "roi": self.roi}
+
+
+@dataclass
+class OcrResult:
+    text: str = ""
+    player_count: int | None = None
+    words: list | None = None          # list[OcrWord]; None = engine gave no word layer
+    latency_ms: float | None = None
+
+
 class OCRProvider:
+    name = "none"
+
     def read_hud(self, frame: Frame) -> tuple[str, int | None]:
         return "", None
+
+    def read_hud_words(self, frame: Frame) -> OcrResult:
+        """Words+bboxes+confidences when the engine supports them.
+
+        Default implementation wraps the legacy text API (words=None),
+        which the detector treats as "confidence unknown" (parser prior).
+        """
+        t0 = time.time()
+        text, count = self.read_hud(frame)
+        return OcrResult(text=text, player_count=count, words=None,
+                         latency_ms=round((time.time() - t0) * 1000, 1))
 
 
 class NullOCR(OCRProvider):
@@ -56,15 +108,27 @@ class TesseractOCR(OCRProvider):
         self.available = shutil.which(binary) is not None
 
     def read_hud(self, frame: "Frame") -> tuple[str, int | None]:
+        result = self.read_hud_words(frame)
+        return result.text, result.player_count
+
+    def read_hud_words(self, frame: "Frame") -> OcrResult:
+        """Per-ROI tesseract with TSV output (word boxes + confidences).
+
+        Falls back to plain text (words=None) if TSV parsing yields
+        nothing — some tesseract builds differ in TSV availability.
+        """
         from .detector import KILLFEED_ROI, PLAYERCOUNT_ROI, ZONE_ROI, roi_bytes
+        t0 = time.time()
         if not self.available:
-            return "", None
+            return OcrResult("", None, None, 0.0)
         try:
             from PIL import Image  # optional dep (vision extra)
         except Exception:
-            return "", None
+            return OcrResult("", None, None, round((time.time() - t0) * 1000, 1))
         texts: list[str] = []
-        for roi in (PLAYERCOUNT_ROI, KILLFEED_ROI, ZONE_ROI):
+        words: list[OcrWord] = []
+        for roi_name, roi in (("player_count", PLAYERCOUNT_ROI),
+                              ("killfeed", KILLFEED_ROI), ("zone", ZONE_ROI)):
             data = roi_bytes(frame, *roi)
             w = int((roi[2] - roi[0]) * frame.width)
             h = int((roi[3] - roi[1]) * frame.height)
@@ -75,13 +139,62 @@ class TesseractOCR(OCRProvider):
                 tmp_path = Path(tmp.name)
             try:
                 img.save(tmp_path)
-                out = subprocess.run([self.binary, str(tmp_path), "stdout", "--psm", "6"],
+                out = subprocess.run([self.binary, str(tmp_path), "stdout",
+                                      "--psm", "6", "tsv"],
                                      capture_output=True, text=True, timeout=10)
-                texts.append(out.stdout or "")
+                roi_words = _parse_tsv_words(out.stdout or "", roi_name,
+                                             roi[0] * frame.width, roi[1] * frame.height)
+                if roi_words:
+                    words.extend(roi_words)
+                    texts.append("\n".join(w.text for w in roi_words))
+                else:  # TSV unavailable/empty: plain-text fallback for this ROI
+                    out = subprocess.run([self.binary, str(tmp_path), "stdout", "--psm", "6"],
+                                         capture_output=True, text=True, timeout=10)
+                    texts.append(out.stdout or "")
             finally:
                 tmp_path.unlink(missing_ok=True)
         text = "\n".join(texts)
-        return text, parse_player_count(text)
+        return OcrResult(text=text, player_count=parse_player_count(text),
+                         words=words if words else None,
+                         latency_ms=round((time.time() - t0) * 1000, 1))
+
+
+def _parse_tsv_words(tsv: str, roi_name: str, x_offset: float, y_offset: float) -> list[OcrWord]:
+    """Tesseract TSV rows (level 5 = word) → OcrWord with frame-space boxes."""
+    words: list[OcrWord] = []
+    lines = (tsv or "").splitlines()
+    if not lines:
+        return words
+    header = lines[0].split("\t")
+    try:
+        i_text = header.index("text")
+        i_conf = header.index("conf")
+        i_left, i_top = header.index("left"), header.index("top")
+        i_w, i_h = header.index("width"), header.index("height")
+        i_level = header.index("level")
+    except ValueError:
+        return words
+    for line in lines[1:]:
+        cols = line.split("\t")
+        if len(cols) <= max(i_text, i_conf, i_left, i_top, i_w, i_h):
+            continue
+        if cols[i_level].strip() != "5":
+            continue
+        text = cols[i_text].strip()
+        if not text:
+            continue
+        try:
+            conf = float(cols[i_conf]) / 100.0
+            left, top = float(cols[i_left]), float(cols[i_top])
+            wdt, hgt = float(cols[i_w]), float(cols[i_h])
+        except (ValueError, TypeError):
+            continue
+        words.append(OcrWord(
+            text=text,
+            confidence=round(max(0.0, min(1.0, conf)), 3),
+            bbox=(left + x_offset, top + y_offset, left + wdt + x_offset, top + hgt + y_offset),
+            roi=roi_name))
+    return words
 
 
 class PaddleOCRProvider(OCRProvider):  # pragma: no cover - needs heavy optional dep
@@ -96,23 +209,45 @@ class PaddleOCRProvider(OCRProvider):  # pragma: no cover - needs heavy optional
             self._ocr = None
 
     def read_hud(self, frame: Frame) -> tuple[str, int | None]:
+        result = self.read_hud_words(frame)
+        return result.text, result.player_count
+
+    def read_hud_words(self, frame: Frame) -> OcrResult:
+        """Whole-frame PaddleOCR keeping (probability, box) per word.
+
+        Previously ``item[1][1]`` (probability) and ``item[0]`` (box) were
+        discarded and only the text kept — that is exactly the confidence
+        loss the OBS-first audit flagged. Both are preserved now.
+        """
+        t0 = time.time()
         if self._ocr is None:
-            return "", None
+            return OcrResult("", None, None, 0.0)
         try:
             import numpy as np
             img = np.frombuffer(frame.gray, dtype=np.uint8).reshape(frame.height, frame.width)
         except Exception:
-            return "", None  # numpy ships with the .[ocr]/.[vision] extras
-        result = self._ocr.ocr(img, cls=False)
-        parts = []
+            return OcrResult("", None, None, round((time.time() - t0) * 1000, 1))
+        try:
+            result = self._ocr.ocr(img, cls=False)
+        except Exception:
+            return OcrResult("", None, None, round((time.time() - t0) * 1000, 1))
+        words: list[OcrWord] = []
         for page in result or []:
             for item in page or []:
                 try:
-                    parts.append(item[1][0])
+                    box, (text, prob) = item[0], item[1]
+                    xs = [float(p[0]) for p in box]
+                    ys = [float(p[1]) for p in box]
+                    words.append(OcrWord(
+                        text=str(text),
+                        confidence=round(max(0.0, min(1.0, float(prob))), 3),
+                        bbox=(min(xs), min(ys), max(xs), max(ys))))
                 except Exception:
                     continue
-        text = " ".join(parts)
-        return text, parse_player_count(text)
+        text = " ".join(w.text for w in words)
+        return OcrResult(text=text, player_count=parse_player_count(text),
+                         words=words if words else None,
+                         latency_ms=round((time.time() - t0) * 1000, 1))
 
 
 def build_ocr_provider(name: str = "auto") -> OCRProvider:
