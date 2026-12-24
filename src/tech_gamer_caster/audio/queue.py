@@ -131,5 +131,6 @@ class AudioMixer:
             "tts_provider": self.tts.name,
             "tts_simulated": getattr(self.tts, "simulated", False),
             "voice_hint": tts_diagnostics(self.tts.name)["hint"],
+            "tts_status": (self.tts.status() if hasattr(self.tts, "status") else None),
             "master_volume": self.settings.master_volume,
         }

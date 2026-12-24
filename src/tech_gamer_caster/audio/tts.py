@@ -183,6 +183,19 @@ def tts_diagnostics(provider_name: str) -> dict:
         hint = ("Piper offline neural voice — voice .onnx file chahiye (scripts/download_piper_voice.bat). "
                 "File bina ye simulated chalega.")
         simulated = False
+    elif name == "kokoro":
+        from .kokoro_tts import kokoro_environment
+        env = kokoro_environment()
+        if not env["python_supported"]:
+            hint = (f"Kokoro Python {env['python']} par NAHI chalega — kokoro/misaki "
+                    ">=3.10,<3.13 chahiye. Python 3.12 venv banao (scripts\\install_kokoro.bat).")
+        elif not env["kokoro_installed"]:
+            hint = ("Kokoro local neural voice install nahi hai — scripts\\install_kokoro.bat "
+                    "chalao (Python 3.12 venv), phir pehli baar ~330MB model download hoga.")
+        else:
+            hint = ("Kokoro offline neural voice ready hai (pehli line par model load hoga, "
+                    "phir offline chalega). Roman Hinglish quality listening test pending hai.")
+        simulated = False
     else:
         hint = "Real voice output active hai — test button par awaaz aani chahiye."
         simulated = False
@@ -384,7 +397,10 @@ def build_tts_provider(name: str, voice_path: str = "", piper_bin: str = "",
                        elevenlabs_model: str = "eleven_multilingual_v2",
                        elevenlabs_key: str | None = None, credit_tracker=None,
                        cache_enabled: bool = False,
-                       cache_dir: str = "data/tts_cache") -> TTSProvider:
+                       cache_dir: str = "data/tts_cache",
+                       kokoro_model_path: str = "hexgrad/Kokoro-82M",
+                       kokoro_voices_path: str = "", kokoro_device: str = "auto",
+                       kokoro_normalize: bool = False) -> TTSProvider:
     key = (name or "null").lower()
     if key == "windows":
         return WindowsSAPITTS()
@@ -401,4 +417,14 @@ def build_tts_provider(name: str, voice_path: str = "", piper_bin: str = "",
             cache_dir=cache_dir if cache_enabled else None)
     if key == "piper":
         return PiperTTSProvider(voice_path=voice_path, piper_bin=piper_bin)
+    if key == "kokoro":
+        # Local offline neural voice. Lazy: importing the class is cheap;
+        # kokoro/torch load only on first speak(). Piper fallback mirrors
+        # the ElevenLabs chain and is always logged, never silent.
+        from .kokoro_tts import KokoroTTSProvider
+        fallback = PiperTTSProvider(voice_path=voice_path, piper_bin=piper_bin)
+        return KokoroTTSProvider(
+            model_path=kokoro_model_path, voices_path=kokoro_voices_path,
+            device=kokoro_device, normalize_roman_hinglish_enabled=kokoro_normalize,
+            fallback=fallback)
     return NullTTS()

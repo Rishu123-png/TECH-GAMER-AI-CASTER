@@ -251,7 +251,11 @@ class CasterEngine:
             a.tts_provider, voice_path=a.piper_voice_path, piper_bin=a.piper_bin,
             elevenlabs_model=a.elevenlabs_model, elevenlabs_key=self._resolve_elevenlabs_key(),
             credit_tracker=self.credit_tracker,
-            cache_enabled=bool(a.elevenlabs_cache_enabled))
+            cache_enabled=bool(a.elevenlabs_cache_enabled),
+            kokoro_model_path=a.kokoro_model_path,
+            kokoro_voices_path=a.kokoro_voices_path,
+            kokoro_device=a.kokoro_device,
+            kokoro_normalize=bool(a.kokoro_roman_hinglish_normalize))
 
     # -- audio output device (S4) ---------------------------------------------
     def list_audio_output_devices(self) -> dict:

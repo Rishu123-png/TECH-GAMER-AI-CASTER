@@ -99,6 +99,9 @@ class CasterProfile:
     elevenlabs_voice_id: str = ""
     elevenlabs_stability: float = 0.5
     elevenlabs_similarity: float = 0.75
+    # Kokoro-82M voice name (e.g. "af_heart", "hm_omega"). Empty = provider
+    # default for this caster + detected language. Separate from Edge/ElevenLabs IDs.
+    kokoro_voice_id: str = ""
     energy: int = 7                    # 0-10
     humour: int = 3                    # 0-10 (mostly B)
     haryanvi_intensity: int = 1        # 0 off, 1 occasional, 2 frequent (mostly B)
@@ -107,7 +110,7 @@ class CasterProfile:
         return {k: getattr(self, k) for k in
                 ("caster_id", "display_name", "role", "enabled", "muted", "volume",
                  "speed", "pitch", "voice_id", "elevenlabs_voice_id",
-                 "elevenlabs_stability", "elevenlabs_similarity",
+                 "elevenlabs_stability", "elevenlabs_similarity", "kokoro_voice_id",
                  "energy", "humour", "haryanvi_intensity")}
 
 
@@ -217,6 +220,17 @@ class AudioSettings:
     elevenlabs_session_budget: int = 8000
     elevenlabs_warn_fraction: float = 0.8
     elevenlabs_cache_enabled: bool = True
+    # Kokoro-82M local neural TTS (optional extra .[kokoro]; lazy-loaded,
+    # never at startup; NOT the default). Model path = HF repo id or a
+    # local snapshot dir (models/kokoro). Voices path = dir with <voice>.pt
+    # packs (empty = pipeline-managed download/cache).
+    kokoro_model_path: str = "hexgrad/Kokoro-82M"
+    kokoro_voices_path: str = ""
+    kokoro_device: str = "auto"        # auto (cuda if available else cpu) | cpu | cuda
+    # Optional Roman-Hinglish → Devanagari normalization before the Hindi
+    # pipeline. OFF by default: Kokoro Hindi is Devanagari-oriented, but
+    # romanized input quality is unverified until a listening test.
+    kokoro_roman_hinglish_normalize: bool = False
     allow_overlap: bool = False        # blueprint: NO overlapping commentary by default
 
 

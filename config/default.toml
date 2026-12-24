@@ -44,7 +44,11 @@ zone = [0.35, 0.02, 0.62, 0.16]
 
 [audio]
 master_volume = 0.9
-tts_provider = "null"          # null = simulated (no sound) | windows | edge | elevenlabs | piper
+tts_provider = "null"          # null = simulated (no sound) | windows | edge | elevenlabs | piper | kokoro
+kokoro_model_path = "hexgrad/Kokoro-82M"  # HF repo id ya local snapshot dir (models/kokoro)
+kokoro_voices_path = ""        # optional dir with <voice>.pt packs
+kokoro_device = "auto"         # auto = cuda if available else cpu | cpu | cuda
+kokoro_roman_hinglish_normalize = false  # Roman Hinglish → Devanagari (optional; quality listening-test pending)
 elevenlabs_session_budget = 8000   # estimated chars (≈credits) per session; hard stop par Piper fallback
 elevenlabs_warn_fraction = 0.8
 elevenlabs_cache_enabled = true
