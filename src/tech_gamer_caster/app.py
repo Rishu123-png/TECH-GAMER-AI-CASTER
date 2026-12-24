@@ -11,6 +11,7 @@ from collections import deque
 
 from .audio.queue import AudioMixer
 from .audio.tts import build_tts_provider
+from .brain.broadcast import BroadcastDirector
 from .brain.orchestrator import CommentaryOrchestrator
 from .brain.providers import GroqProvider, TemplateBrainProvider
 from .config import AppConfig
@@ -41,6 +42,7 @@ class CasterEngine:
         self.template_brain = TemplateBrainProvider()
         self.orchestrator = CommentaryOrchestrator(
             self._build_provider(), self.validator, self.config.commentary)
+        self.broadcast = BroadcastDirector(self.config.commentary)
         from .audio.credits import CreditTracker
         self.credit_tracker = CreditTracker(
             session_budget=self.config.audio.elevenlabs_session_budget,
@@ -400,6 +402,7 @@ class CasterEngine:
             self.credit_tracker.reset_session()   # per-session ElevenLabs budget restart (S2)
             self.detector.reset()
             self.orchestrator.reset()
+            self.broadcast.reset()
             self._uncertain_count = 0
             ev = GameEvent(EventType.MATCH_START, confidence=0.99,
                            evidence="match session started by operator", source="manual")
@@ -548,6 +551,20 @@ class CasterEngine:
                         EventType.INACTIVITY, confidence=0.8,
                         evidence=f"no confirmed event for {int(now-last_ev)}s",
                         timestamp=now, source="vision", verification_status="inferred"))
+            # Continuous broadcast heartbeat: background beats during quiet
+            # play (director self-throttles; guards applied before enqueue).
+            if self.config.commentary.broadcast_enabled and self.memory.started_at:
+                try:
+                    beats = self.broadcast.maybe_beat(
+                        self.memory, self.config.casters, now,
+                        queue_depth=self.mixer.depth)
+                except Exception:
+                    beats = []
+                if beats:
+                    beats, _decision = self.orchestrator.guard_lines(beats, self.memory)
+                    for ln in beats:
+                        if self.mixer.enqueue(ln):
+                            self.memory.add_commentary(ln)
             latency_ms = (time.time() - t0) * 1000
             self._latencies.append(latency_ms)
             if self.session_id:
@@ -775,6 +792,8 @@ class CasterEngine:
             "handle_ms": avg(self._stage_samples["handle"]),
             "llm_generate_ms": self.orchestrator._last_generate_ms,
             "tts_speak_ms": audio_st.get("avg_tts_ms"),
+            "queue_wait_ms": audio_st.get("queue_wait_avg_ms"),
+            "event_to_audio_ms": audio_st.get("event_to_audio_avg_ms"),
             "pipeline_total_ms": round((sum(self._latencies) / len(self._latencies)), 1)
                                  if self._latencies else None,
         }
@@ -815,6 +834,7 @@ class CasterEngine:
             "timeline": self.memory.timeline(20),
             "match_state": self.memory.match_state(),
             "elevenlabs_credits": self.credit_tracker.status(),
+            "broadcast": self.broadcast.status(),
             "audio_output": audio_output,
             "spectator_vision": (self.detector.spectator.status()
                                  if hasattr(self.detector, "spectator") else {"available": False}),
