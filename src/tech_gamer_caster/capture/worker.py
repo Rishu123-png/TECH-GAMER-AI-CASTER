@@ -142,6 +142,16 @@ class CaptureWorker:
                 if getattr(self.engine, "state", "") == "RUNNING":
                     self.engine.process_frame(frame)
                     self.frames_processed += 1
+                    # S3 adaptive sampling: feed live activity signals to
+                    # the source's sampler (OBS pacing), if one is attached.
+                    sampler = getattr(self.source, "sampler", None)
+                    if sampler is not None:
+                        det = getattr(self.engine, "detector", None)
+                        try:
+                            sampler.update(getattr(det, "last_activity", 0.0),
+                                           getattr(det, "last_ocr_latency_ms", None))
+                        except Exception:
+                            pass
                 else:
                     self.frames_skipped_paused += 1
             if self.state == "running":

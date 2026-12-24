@@ -70,6 +70,17 @@ class InputPage(QWidget):
         form.addRow("OBS source — exact name (obs mode)", self.obs_source)
         self.obs_format = QComboBox(); self.obs_format.addItems(["png", "jpg"])
         form.addRow("OBS screenshot format", self.obs_format)
+        # S3: resolution-keyed HUD profiles (auto-selected per frame size).
+        # Minimap/spectator ROIs show as unavailable until calibrated from
+        # real spectator footage — coords are never invented.
+        self.hud_profile_label = QLabel("HUD profile: auto (by frame resolution)")
+        try:
+            profs = engine.detector.profile_store.describe()
+            names = ", ".join(p.get("name", "?") for p in profs)
+        except Exception:
+            names = "default"
+        form.addRow("HUD profiles", QLabel(names))
+        form.addRow("Active profile", self.hud_profile_label)
         lay.addLayout(form)
         obs_btns = QHBoxLayout()
         self.btn_obs_list = QPushButton("List OBS scenes / sources")
@@ -241,6 +252,9 @@ class InputPage(QWidget):
                 Qt.KeepAspectRatio, Qt.SmoothTransformation)
             self.preview_img.setPixmap(pix)
         cap = self.engine.capture_status()
+        active_profile = getattr(self.engine.detector, "active_profile_name", None)
+        if active_profile:
+            self.hud_profile_label.setText(f"HUD profile: {active_profile} (auto-selected)")
         oi = self.engine.obs_input_status()
         live = oi.get("live") or {}
         if oi.get("running") and live.get("source"):

@@ -87,6 +87,20 @@ class OBSFrameSource(FrameSource):
         self.last_error: str | None = None
         self._acquire_ms_sum = 0.0
         self._verified: dict | None = None
+        # S3 adaptive sampling: optional policy (engine-attached) that
+        # modulates the pacing interval within hard bounds. None = fixed.
+        self.sampler = None
+
+    def set_sampler(self, sampler) -> None:
+        self.sampler = sampler
+
+    def _current_interval(self) -> float:
+        if self.sampler is not None:
+            try:
+                return float(self.sampler.current_interval())
+            except Exception:
+                pass
+        return self.sample_interval_sec
 
     # -- lifecycle ------------------------------------------------------------
     def stop(self) -> None:
@@ -119,6 +133,8 @@ class OBSFrameSource(FrameSource):
             "avg_acquire_ms": self.avg_acquire_ms,
             "last_error": self.last_error or getattr(self.client, "last_error", None),
             "verified": self._verified,
+            "effective_interval_sec": round(self._current_interval(), 3),
+            "adaptive": (self.sampler.status() if self.sampler is not None else None),
         }
 
     # -- verification -----------------------------------------------------------
@@ -189,8 +205,9 @@ class OBSFrameSource(FrameSource):
                 self._first_frame_at = self._first_frame_at or now
                 self._last_size = (frame.width, frame.height)
                 yield frame
-                # pace to the sampling interval (acquire time counts toward it)
-                remaining = self.sample_interval_sec - (time.time() - t0)
+                # pace to the sampling interval (acquire time counts toward
+                # it); adaptive sampler (S3) may shorten/lengthen within bounds
+                remaining = self._current_interval() - (time.time() - t0)
                 if remaining > 0:
                     self._stopped.wait(remaining)
                 continue

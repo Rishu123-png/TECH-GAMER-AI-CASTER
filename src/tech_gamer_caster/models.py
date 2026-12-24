@@ -175,6 +175,16 @@ class VisionSettings:
     feed_repeat_suppress_sec: float = 12.0
     # Run OCR every Nth sampled frame (ROI-diffs still run every frame).
     ocr_every_n_frames: int = 1
+    # Resolution-keyed HUD profiles (S3): list of dicts
+    # {name, width, height, rois:{killfeed, player_count, zone, minimap,
+    # spectator_info}} from [[vision.profiles]] config tables. Empty =
+    # shipped default profile only (minimap/spectator_info unavailable
+    # until calibrated from real spectator footage — never invented).
+    hud_profiles: list = field(default_factory=list)
+    # Adaptive sampling (S3): bounds for activity-driven interval control.
+    adaptive_sampling: bool = True
+    adaptive_min_interval_sec: float = 0.25
+    adaptive_max_interval_sec: float = 2.0
 
     def roi(self, name: str) -> tuple[float, float, float, float]:
         raw = self.rois.get(name) or DEFAULT_ROIS.get(name) or (0.0, 0.0, 1.0, 1.0)

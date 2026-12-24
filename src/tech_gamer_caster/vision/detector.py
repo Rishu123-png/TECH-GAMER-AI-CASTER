@@ -82,6 +82,13 @@ class EventDetector:
         # Tunable HUD regions (calibration). Falls back to shipped defaults,
         # and to the module constants if a profile is somehow partial.
         self.rois = validate_rois(rois if rois is not None else getattr(self.s, "rois", None))
+        # S3: resolution-keyed HUD profiles (default profile = current ROIs;
+        # minimap/spectator_info stay unavailable until calibrated).
+        from .hud_profiles import HudProfileStore
+        self.profile_store = HudProfileStore(
+            getattr(self.s, "hud_profiles", None), fallback_rois=self.rois)
+        self.active_profile_name: str | None = None
+        self.last_activity: float = 0.0     # last HUD-change magnitude (adaptive sampling signal)
         self._prev_killfeed: bytes | None = None
         self._prev_zone: bytes | None = None
         self._last_player_count: int | None = None
@@ -132,6 +139,7 @@ class EventDetector:
         self._ocr_frame_counter = 0
         self._match_start_emitted = False
         self._recent_ocr_reads.clear()
+        self.last_activity = 0.0
 
     @property
     def ocr_latency_avg_ms(self) -> float:
@@ -239,9 +247,13 @@ class EventDetector:
         self._frames_seen += 1
         events: list[GameEvent] = []
 
-        killfeed = roi_bytes(frame, *self.rois["killfeed"])
-        zone = roi_bytes(frame, *self.rois["zone"])
+        profile = self.profile_store.select(frame.width, frame.height)
+        self.active_profile_name = profile.name
+        rois = self.profile_store.merged_rois(profile, self.rois)
+        killfeed = roi_bytes(frame, *rois["killfeed"])
+        zone = roi_bytes(frame, *rois["zone"])
         diff = mean_abs_diff(self._prev_killfeed, killfeed) if self._prev_killfeed is not None else 0.0
+        self.last_activity = diff
         diff_fired = diff >= self.s.killfeed_diff_threshold
 
         # --- OCR: read the actual HUD text (names / count / timer / booyah) ---
@@ -270,7 +282,7 @@ class EventDetector:
             # Words outside it never form feed entries, and there is no
             # raw-text fallback (bbox-less engines use the legacy path).
             feed_entries = parse_killfeed_words(ocr_words, frame.width, frame.height,
-                                                self.rois["killfeed"], "killfeed")
+                                                rois["killfeed"], "killfeed")
         elif ocr_text:
             feed_entries = parse_killfeed_text(ocr_text)
         self.last_feed_entries = [
@@ -448,6 +460,7 @@ class EventDetector:
         # --- Zone banner ROI change (fallback when OCR read nothing) ------------
         if self._prev_zone is not None and not events:
             zdiff = mean_abs_diff(self._prev_zone, zone)
+            self.last_activity = max(self.last_activity, zdiff)
             if zdiff >= self.s.killfeed_diff_threshold * 1.5:
                 events.append(GameEvent(
                     type=EventType.SAFE_ZONE_CHANGE, confidence=round(min(0.9, 0.5 + zdiff * 2), 3),

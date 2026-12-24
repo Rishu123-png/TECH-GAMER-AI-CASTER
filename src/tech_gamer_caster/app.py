@@ -299,6 +299,10 @@ class CasterEngine:
                 return {**self.snapshot(), "calibration_error": str(exc)}
             self.config.vision.rois = merged
             self.detector.rois = merged
+            try:
+                self.detector.profile_store.set_fallback_rois(merged)
+            except Exception:
+                pass
             if threshold is not None:
                 self.config.vision.killfeed_diff_threshold = float(threshold)
                 self.detector.s.killfeed_diff_threshold = float(threshold)
@@ -347,6 +351,9 @@ class CasterEngine:
                 "single_frame_confidence": self.config.vision.name_single_frame_confidence,
                 "confirmations": self.config.vision.name_confirmations,
             },
+            "hud_profile": d.active_profile_name,
+            "hud_profiles_count": len(d.profile_store.profiles) + 1,
+            "last_activity": round(getattr(d, "last_activity", 0.0), 4),
         }
 
     # -- match lifecycle ---------------------------------------------------------
@@ -439,6 +446,15 @@ class CasterEngine:
         with self._lock:
             if self.capture_worker and self.capture_worker.running:
                 self.capture_worker.stop()
+            # S3: attach adaptive sampler to sources that pace themselves
+            # (OBS). Bounds come from vision settings; base = source interval.
+            if hasattr(source, "set_sampler") and self.config.vision.adaptive_sampling:
+                from .capture.adaptive import AdaptiveSampler
+                source.set_sampler(AdaptiveSampler(
+                    base_interval=float(getattr(source, "sample_interval_sec", 0.5)),
+                    min_interval=self.config.vision.adaptive_min_interval_sec,
+                    max_interval=self.config.vision.adaptive_max_interval_sec,
+                    enabled=True))
             self.capture_worker = CaptureWorker(self, source)
             status = self.capture_worker.start()
             self._input_status = {"name": f"{source.name} (worker)", "connected": True}

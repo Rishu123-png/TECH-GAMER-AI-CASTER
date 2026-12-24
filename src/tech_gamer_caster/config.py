@@ -99,6 +99,12 @@ class AppConfig:
                 from .models import DEFAULT_ROIS
                 self.vision.rois = dict(DEFAULT_ROIS)  # section() may have set raw invalid values
                 log.warning("invalid [vision.rois] in config (%s); keeping default ROIs", exc)
+        # [[vision.profiles]] — resolution-keyed HUD ROI profiles (S3).
+        # Raw dicts are stored; HudProfileStore validates them at engine
+        # build (one bad profile is skipped with a warning, never fatal).
+        profiles = (data.get("vision") or {}).get("profiles")
+        if isinstance(profiles, list):
+            self.vision.hud_profiles = profiles
         for cid, vals in ((data.get("casters") or {}).items()):
             if cid in self.casters:
                 for key, val in (vals or {}).items():
