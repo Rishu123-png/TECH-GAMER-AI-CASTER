@@ -28,6 +28,7 @@ log = get_logger(__name__)
 if importlib.util.find_spec("PySide6") is None:  # pragma: no cover - exercised on Windows
     PySide6 = None
 else:
+    import PySide6
     from PySide6.QtCore import Qt, QTimer
     from PySide6.QtGui import QFont
     from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFormLayout,
