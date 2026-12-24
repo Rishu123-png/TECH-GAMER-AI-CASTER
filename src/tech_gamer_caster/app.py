@@ -607,7 +607,8 @@ class CasterEngine:
             if profile is None:
                 return {"error": f"unknown caster {caster_id!r}"}
             allowed = {"enabled", "muted", "volume", "speed", "pitch", "voice_id",
-                       "display_name", "energy", "humour", "haryanvi_intensity"}
+                       "display_name", "energy", "humour", "haryanvi_intensity",
+                       "kokoro_voice_id", "elevenlabs_voice_id"}
             for key, val in changes.items():
                 if key in allowed:
                     setattr(profile, key, val)

@@ -259,7 +259,13 @@
         <option value="edge">Microsoft Edge Neural (real)</option>
         <option value="elevenlabs">ElevenLabs (most realistic)</option>
         <option value="piper">Piper Offline Neural</option>
+        <option value="kokoro">Kokoro-82M Offline Neural (Python 3.12)</option>
       </select>
+      <input id="kVoiceA" placeholder="Kokoro voice A (blank=default, e.g. af_heart / hf_alpha)" autocomplete="off">
+      <input id="kVoiceB" placeholder="Kokoro voice B (blank=default, e.g. am_michael / hm_omega)" autocomplete="off">
+      <div class="btncol" style="grid-template-columns:1fr">
+        <button id="btnKokoroVoices">Save Kokoro Voices (A/B)</button>
+      </div>
       <input type="password" id="elKey" placeholder="ElevenLabs API key (optional)" autocomplete="off">
       <div class="btncol" style="grid-template-columns:1fr 1fr;display:grid">
         <button id="btnTtsApply">Apply Voice Provider</button>
@@ -513,6 +519,11 @@ $('btnAiTest').onclick=async()=>{
 };
 $('btnAiTemplate').onclick=async()=>{ $('aiProvider').value='template'; await post('/api/ai/provider',{provider_id:'template'}); $('aiStatus').textContent='Template brain active (offline, bina key).'; refresh(); };
 $('btnTtsApply').onclick=async()=>{ await post('/api/tts/provider',{provider:$('ttsProvider').value}); refresh(); };
+$('btnKokoroVoices').onclick=async()=>{
+  await post('/api/caster',{caster_id:'A', kokoro_voice_id:$('kVoiceA').value.trim()});
+  await post('/api/caster',{caster_id:'B', kokoro_voice_id:$('kVoiceB').value.trim()});
+  refresh();
+};
 $('btnElKey').onclick=async()=>{
   const k=$('elKey').value.trim(); if(!k) return;
   const r=await post('/api/elevenlabs/key',{key:k}); $('elKey').value='';

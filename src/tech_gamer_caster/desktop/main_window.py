@@ -190,11 +190,12 @@ class AudioStudioPage(QWidget):
         lay.addWidget(QLabel("Master volume"))
         self.vol_m = QSlider(Qt.Horizontal); self.vol_m.setRange(0, 100)
         self.vol_m.setValue(int(engine.config.audio.master_volume * 100)); lay.addWidget(self.vol_m)
-        self.tts_combo = QComboBox(); self.tts_combo.addItems(["null", "windows", "edge", "elevenlabs", "piper"])
+        self.tts_combo = QComboBox(); self.tts_combo.addItems(["null", "windows", "edge", "elevenlabs", "piper", "kokoro"])
         self.tts_combo.setCurrentText(engine.config.audio.tts_provider)
         lay.addWidget(QLabel("Voice provider — null=simulated (no sound) · windows=offline SAPI · "
                              "edge=Microsoft neural · elevenlabs=sabse realistic (key chahiye, AI Engine page) · "
-                             "piper=offline neural (voice file chahiye)"))
+                             "piper=offline neural (voice file chahiye) · "
+                             "kokoro=offline neural 82M (Python 3.12 + scripts\\install_kokoro.bat)"))
         lay.addWidget(self.tts_combo)
         lay.addWidget(QLabel("Piper voice model (.onnx path) — scripts\\download_piper_voice.bat se milega"))
         self.piper_voice = QLineEdit(engine.config.audio.piper_voice_path)
@@ -203,6 +204,23 @@ class AudioStudioPage(QWidget):
         self.el_model = QLineEdit(engine.config.audio.elevenlabs_model)
         lay.addWidget(QLabel("ElevenLabs model"))
         lay.addWidget(self.el_model)
+        lay.addWidget(QLabel("Kokoro model path / HF repo (models\\kokoro = offline local copy)"))
+        self.kokoro_model = QLineEdit(engine.config.audio.kokoro_model_path)
+        lay.addWidget(self.kokoro_model)
+        lay.addWidget(QLabel("Kokoro device (auto = CUDA if available else CPU)"))
+        self.kokoro_device = QComboBox(); self.kokoro_device.addItems(["auto", "cpu", "cuda"])
+        self.kokoro_device.setCurrentText(engine.config.audio.kokoro_device)
+        lay.addWidget(self.kokoro_device)
+        lay.addWidget(QLabel("Kokoro voices — A (e.g. af_heart / hf_alpha) · B (e.g. am_michael / hm_omega); blank = provider default"))
+        self.kokoro_voice_a = QLineEdit(engine.config.casters["A"].kokoro_voice_id)
+        self.kokoro_voice_a.setPlaceholderText("Caster A kokoro voice (blank = default)")
+        lay.addWidget(self.kokoro_voice_a)
+        self.kokoro_voice_b = QLineEdit(engine.config.casters["B"].kokoro_voice_id)
+        self.kokoro_voice_b.setPlaceholderText("Caster B kokoro voice (blank = default)")
+        lay.addWidget(self.kokoro_voice_b)
+        self.kokoro_normalize = QCheckBox("Roman Hinglish → Devanagari normalize (Kokoro; quality listening-test pending)")
+        self.kokoro_normalize.setChecked(bool(engine.config.audio.kokoro_roman_hinglish_normalize))
+        lay.addWidget(self.kokoro_normalize)
         b = QPushButton("Apply Audio Settings")
         b.clicked.connect(self._apply); lay.addWidget(b)
         self.status_label = QLabel("queue: —")
@@ -216,6 +234,11 @@ class AudioStudioPage(QWidget):
         audio = self.engine.config.audio
         audio.piper_voice_path = self.piper_voice.text().strip()
         audio.elevenlabs_model = self.el_model.text().strip() or audio.elevenlabs_model
+        audio.kokoro_model_path = self.kokoro_model.text().strip() or audio.kokoro_model_path
+        audio.kokoro_device = self.kokoro_device.currentText()
+        audio.kokoro_roman_hinglish_normalize = self.kokoro_normalize.isChecked()
+        self.engine.set_caster("A", kokoro_voice_id=self.kokoro_voice_a.text().strip())
+        self.engine.set_caster("B", kokoro_voice_id=self.kokoro_voice_b.text().strip())
         self.engine.set_tts_provider(self.tts_combo.currentText())
         self.refresh()
 
