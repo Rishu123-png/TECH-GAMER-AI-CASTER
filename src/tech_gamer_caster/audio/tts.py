@@ -90,8 +90,80 @@ class EdgeTTSProvider(TTSProvider):
         except Exception as exc:
             log.warning("edge-tts failed for %s: %s", voice, exc)
             return False
-        log.info("edge-tts wrote %s (voice=%s) — playback via default output in desktop build", out, voice)
+        played = play_audio_file(out, profile.volume * master_volume)
+        if not played:
+            log.warning("edge-tts audio saved to %s but NOT played (no playback backend). "
+                        "Install: pip install -e \".[audio]\"  (sounddevice+soundfile), "
+                        "ya Audio Studio mein TTS provider 'windows' rakho.", out)
+        return played
+
+
+def play_audio_file(path, volume: float = 0.9) -> bool:
+    """Play a generated audio file through the best available backend.
+
+    Chain: sounddevice+soundfile (proper, volume-scaled, blocking so the
+    queue stays sequential) → Windows default player (os.startfile) →
+    False with a clear hint. Returns True only if audio actually played.
+    """
+    path = Path(path)
+    if not path.is_file():
+        return False
+    try:
+        import sounddevice as sd  # optional dep
+        import soundfile as sf  # optional dep
+        data, samplerate = sf.read(str(path), dtype="float32")
+        if getattr(data, "ndim", 1) > 1:
+            data = data.mean(axis=1)
+        sd.play(data * max(0.0, min(1.0, float(volume))), samplerate)
+        sd.wait()
         return True
+    except ImportError:
+        pass
+    except Exception as exc:
+        log.warning("sounddevice playback failed (%s); trying fallback", exc)
+    if sys.platform == "win32":
+        try:
+            import os
+            os.startfile(str(path))  # noqa: S606 - user-generated file in our data dir
+            log.info("playing via Windows default player: %s", path)
+            return True
+        except Exception as exc:
+            log.warning("Windows default-player fallback failed: %s", exc)
+    return False
+
+
+def playback_available() -> bool:
+    """True if a real (non-simulated) playback backend is importable/available."""
+    if sys.platform == "win32":
+        return True  # Windows SAPI path works without extra deps
+    try:
+        import sounddevice  # noqa: F401
+        import soundfile  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+def tts_diagnostics(provider_name: str) -> dict:
+    """Human-actionable voice status for dashboards (why no sound, how to fix)."""
+    name = (provider_name or "null").lower()
+    if name == "null":
+        hint = ("SIMULATED voice — koi sound device use nahi hota, isliye awaaz NAHI aayegi. "
+                "Real voice ke liye: Windows par TTS provider 'windows' (offline SAPI) ya 'edge' "
+                "(pip install -e \".[tts,audio]\"); web preview mein browser-voice toggle ON karo.")
+        simulated = True
+    elif name == "windows" and sys.platform != "win32":
+        hint = "Windows SAPI sirf Windows par bolta hai; is OS par simulated chal raha hai."
+        simulated = True
+    elif name == "edge" and not playback_available():
+        hint = ("Edge voices mp3 banati hain lekin playback backend missing hai. "
+                "Install: pip install -e \".[audio]\" (sounddevice+soundfile).")
+        simulated = False
+    else:
+        hint = "Real voice output active hai — test button par awaaz aani chahiye."
+        simulated = False
+    return {"provider": name, "simulated": simulated,
+            "playback_available": playback_available(), "hint": hint}
 
 
 def _ps_quote(text: str) -> str:

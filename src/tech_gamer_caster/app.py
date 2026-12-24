@@ -57,6 +57,7 @@ class CasterEngine:
         self._latencies: deque[float] = deque(maxlen=100)
         self._last_inactivity_check = time.time()
         self._input_status = {"name": self.config.input_mode, "connected": False}
+        self.capture_worker = None  # CaptureWorker | None (live preview pump)
         try:
             self.db.set_provider_setting("llm_provider", self.config.providers.llm_provider)
             self.db.set_provider_setting("llm_model", self.config.providers.llm_model)
@@ -192,6 +193,33 @@ class CasterEngine:
     def set_input_status(self, status: dict) -> None:
         self._input_status = status
 
+    # -- live capture worker ------------------------------------------------------
+    def start_capture(self, source) -> dict:
+        """Start pumping `source` frames into the pipeline (live preview)."""
+        from .capture.worker import CaptureWorker
+        with self._lock:
+            if self.capture_worker and self.capture_worker.running:
+                self.capture_worker.stop()
+            self.capture_worker = CaptureWorker(self, source)
+            status = self.capture_worker.start()
+            self._input_status = {"name": f"{source.name} (worker)", "connected": True}
+            log.info("live capture started: %s", source.name)
+            return {**self.snapshot(), "capture": status}
+
+    def stop_capture(self) -> dict:
+        with self._lock:
+            status = self.capture_worker.stop() if self.capture_worker else {"running": False}
+            self._input_status = {"name": self.config.input_mode, "connected": False}
+            return {**self.snapshot(), "capture": status}
+
+    def capture_status(self) -> dict:
+        if self.capture_worker is None:
+            return {"running": False, "state": "idle", "source": None}
+        return self.capture_worker.status()
+
+    def preview_frame(self):
+        return self.capture_worker.preview_frame() if self.capture_worker else None
+
     # -- core pipeline ---------------------------------------------------------------
     def process_frame(self, frame: Frame) -> dict:
         t0 = time.time()
@@ -311,6 +339,41 @@ class CasterEngine:
             self.obs.password = self.config.obs_password
             return self.obs.connect()
 
+    def maybe_refresh_obs(self) -> None:
+        """Throttled OBS status refresh (called from fast status polls)."""
+        now = time.time()
+        if self.obs.connected and now - getattr(self, "_obs_refreshed_at", 0) > 5:
+            self._obs_refreshed_at = now
+            try:
+                self.obs.refresh_status()
+            except Exception:
+                pass
+
+    def obs_checklist(self) -> dict:
+        """Private-recording routing checklist with LIVE values (runbook §).
+
+        Each step: done=True only from real OBS state. Audio-inputs step
+        stays 'unknown' until inputs are listed — checklist never fakes a pass.
+        """
+        st = self.obs.status()
+        inputs = self.obs.list_audio_inputs() if st["connected"] else []
+        steps = [
+            {"step": "OBS WebSocket connected", "done": bool(st["connected"]),
+             "detail": st.get("last_error") or f"{st['host']}:{st['port']}"},
+            {"step": "Program scene detected", "done": bool(st.get("current_scene")),
+             "detail": st.get("current_scene") or "connect OBS first"},
+            {"step": "Audio input present in OBS", "done": len(inputs) > 0,
+             "detail": (", ".join(i["name"] for i in inputs[:3]) if inputs else "unknown — connect & list inputs")},
+            {"step": "Private recording/stream active for test", "done": bool(st["recording"] or st["streaming"]),
+             "detail": "recording" if st["recording"] else ("streaming" if st["streaming"] else "start a PRIVATE recording in OBS")},
+            {"step": "Listen back: BOTH caster voices clear, no overlap/clipping",
+             "done": False, "detail": "manual playback review of the OBS recording (cannot be automated here)"},
+            {"step": "Delay check (commentary vs gameplay lip/action sync)",
+             "done": False, "detail": "manual: note event→voice delay in recording; target roughly <3s perceived"},
+        ]
+        return {"obs": st, "audio_inputs": inputs, "steps": steps,
+                "passed_auto": sum(1 for s in steps if s["done"]), "total_auto": 4}
+
     # -- snapshot for every dashboard ------------------------------------------------------
     def snapshot(self) -> dict:
         casters = {cid: p.to_dict() for cid, p in self.config.casters.items()}
@@ -325,6 +388,7 @@ class CasterEngine:
             "session_id": self.session_id,
             "elapsed_sec": elapsed,
             "input": self._input_status,
+            "capture": self.capture_status(),
             "obs": self.obs.status(),
             "llm_provider": self.orchestrator.provider.name,
             "groq_key_configured": bool(self.config.groq_api_key),
@@ -360,6 +424,8 @@ class CasterEngine:
 
     def close(self) -> None:
         try:
+            if self.capture_worker is not None:
+                self.capture_worker.stop()
             self.mixer.stop()
             self.obs.disconnect()
             self.db.close()

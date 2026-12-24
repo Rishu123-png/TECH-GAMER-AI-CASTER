@@ -2,7 +2,7 @@
 
 **Free Fire ke liye dual-AI Hinglish commentary assistant** — Windows desktop application jo live gameplay observe karta hai, verified events detect karta hai, match memory maintain karta hai, aur do AI commentators (play-by-play + analyst) ki natural Hinglish baatcheet OBS → Kick stream mein bhejta hai.
 
-> **Status (honest): v0.1 core build.** Vision/match-memory/dual-caster brain/audio-queue/SQLite engine implemented hai aur 40 unit tests pass hote hain (stdlib-only core, kisi machine par bhi chalega). Desktop UI compile-checked hai lekin GUI/Windows par abhi launch-verify baaki hai. Groq, live TTS voices aur OBS routing ko real credentials + OBS recording se verify karna hoga — neeche checklist mein har item ka status diya hai. Koi feature "complete" isliye nahi mana gaya kyunki code likh diya; jo sandbox mein verify hua wahi pass mark hai.
+> **Status (honest): v0.1 core build.** Vision/match-memory/dual-caster brain/audio-queue/SQLite engine implemented hai aur 53 unit tests pass hote hain (stdlib-only core, kisi machine par bhi chalega). Desktop UI compile-checked hai lekin GUI/Windows par abhi launch-verify baaki hai. Groq, live TTS voices aur OBS routing ko real credentials + OBS recording se verify karna hoga — neeche checklist mein har item ka status diya hai. Koi feature "complete" isliye nahi mana gaya kyunki code likh diya; jo sandbox mein verify hua wahi pass mark hai.
 
 ---
 
@@ -58,6 +58,25 @@ python -m tech_gamer_caster calibrate --file match.mp4 --out config/local.toml
 ```
 Poori guide: [docs/CALIBRATION_GUIDE.md](docs/CALIBRATION_GUIDE.md). Desktop app ke
 Input Manager page aur web dashboard mein bhi live ROI sliders hain (restart nahi chahiye).
+
+### 4e) Voice nahi aa raha? (Test button dabaya, awaaz nahi)
+Sabse common wajah: TTS provider default **`null` (simulated)** hai — ye jaan-bujh kar
+sound nahi bajata, sirf log/feed mein line dikhata hai. Dashboard Audio card mein
+`voice_hint` exactly batayega kya karna hai:
+- **Windows desktop:** Audio Studio → TTS provider `windows` (offline SAPI, bina internet awaaz)
+  ya `edge` + `pip install -e ".[tts,audio]"` (Edge neural voice + sounddevice playback).
+- **Web preview:** **Browser Voice ON** rakho — browser ki hi-IN speechSynthesis awaaz degi
+  (server TTS simulated hai, isliye awaaz tumhare browser se aayegi; pehla click audio prime karta hai).
+- Test Voice dabane par line feed mein **aur** sunai dena chahiye — dono na ho toh upar wali hint dekho.
+
+### 4f) Live capture preview + Groq compare
+```bash
+python -m tech_gamer_caster capture --source synthetic --seconds 10   # worker rehearsal
+python -m tech_gamer_caster groq-test --dry-run                       # template baseline score
+GROQ_API_KEY=... python -m tech_gamer_caster groq-test --models llama-3.3-70b-versatile,llama-3.1-8b-instant --out compare.json
+```
+OBS routing ke liye: [docs/OBS_ROUTING_RUNBOOK.md](docs/OBS_ROUTING_RUNBOOK.md) ·
+Groq ke liye: [docs/GROQ_GUIDE.md](docs/GROQ_GUIDE.md)
 
 ### 5) Environment check
 ```bash
@@ -174,7 +193,7 @@ OBS setup: OBS → Tools → WebSocket Server Settings → enable, port 4455, pa
 ## Testing
 
 ```bash
-PYTHONPATH=src python3 -m unittest discover -s tests -v   # 40 tests, stdlib only
+PYTHONPATH=src python3 -m unittest discover -s tests -v   # 53 tests, stdlib only
 python -m tech_gamer_caster doctor                        # deps/provider status
 ```
 

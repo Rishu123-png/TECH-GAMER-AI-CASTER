@@ -91,6 +91,11 @@
         <button id="btnTestA">🔊 Test Voice — Caster A</button>
         <button id="btnTestB">🔊 Test Voice — Caster B</button>
         <button id="btnObs">Test OBS Connection</button>
+        <label class="note" style="display:flex;gap:8px;align-items:center">
+          <input type="checkbox" id="browserVoice" checked style="width:auto">
+          Browser Voice ON — preview mein awaaz sunne ke liye (server TTS simulated hai)
+        </label>
+        <div class="note" id="voiceNote"></div>
       </div>
     </div>
 
@@ -103,6 +108,17 @@
 
   <!-- CENTER: live commentary + rehearsal -->
   <section>
+    <div class="card">
+      <h2>📷 Capture Preview <span class="mut" id="capStats">(worker idle)</span></h2>
+      <img id="previewImg" alt="capture preview — start capture to see frames" style="width:100%;border-radius:12px;border:1px solid var(--line);background:#0a1222;min-height:120px;object-fit:cover">
+      <div class="btncol" style="grid-template-columns:1fr 1fr 1fr;display:grid;margin-top:8px">
+        <button id="btnCapSynth">Start Synthetic Capture</button>
+        <button id="btnCapStop">Stop Capture</button>
+        <button id="btnPreviewRefresh">Refresh Frame</button>
+      </div>
+      <p class="note">Worker frames ko engine mein pump karta hai — synthetic mode mein kill-feed changes par commentary auto-generates hogi. Real screen/replay yahan server machine par hi chalega (Windows desktop par Direct Capture prefer karo).</p>
+    </div>
+
     <div class="card">
       <h2>🎙 Live Commentary <span class="mut" id="commCount"></span></h2>
       <div class="feed" id="feed"><div class="note">Commentary will appear here after the match starts. Rehearsal ke liye neeche SIMULATE EVENT dabao.</div></div>
@@ -176,6 +192,12 @@
       <p class="note">Asli recording ke liye CLI: <span class="mono">calibrate --file match.mp4 --out config/local.toml</span></p>
     </div>
     <div class="card">
+      <h2>📡 OBS Routing Checklist <span class="mut" id="obsScore"></span></h2>
+      <div id="obsSteps"><div class="note">Loading… OBS connect karke Refresh dabao.</div></div>
+      <button id="btnObsCheck" style="margin-top:8px">Refresh OBS Checklist</button>
+      <p class="note">Full runbook: <span class="mono">docs/OBS_ROUTING_RUNBOOK.md</span> — private recording mein dono voices sunna hi final proof hai.</p>
+    </div>
+    <div class="card">
       <h2>How Live Mode Works</h2>
       <p class="note">1) Windows laptop par desktop app chalao.<br>2) Input Manager mein Direct Capture (screen/window) ya OBS mode choose karo.<br>
       3) OBS WebSocket connect karke audio routing verify karo (OBS recording test).<br>4) Groq key chahiye toh environment variable <span class="mono">GROQ_API_KEY</span> set karo — code/config mein kabhi nahi.<br>
@@ -193,6 +215,29 @@ async function api(path, body){
 async function post(path, body){ try{ return await api(path, body); }catch(e){ console.warn(e); } }
 function fmtTime(sec){ if(sec==null) return '—'; const m=Math.floor(sec/60), s=Math.floor(sec%60); return m+':'+String(s).padStart(2,'0'); }
 
+// ---- Browser voice (web preview real awaaz) ----------------------------
+// Server TTS 'null' hai to koi sound server se nahi aata; browser ki apni
+// speechSynthesis (hi-IN) se commentary sunai deti hai. A/B ki pitch/rate alag.
+const spokenKeys = new Set();
+function primeBrowserAudio(){ try{ if('speechSynthesis' in window){ speechSynthesis.resume(); } }catch(e){} }
+document.addEventListener('pointerdown', primeBrowserAudio, {passive:true});
+function speakLine(line){
+  if(!$('browserVoice') || !$('browserVoice').checked) return;
+  if(!('speechSynthesis' in window)) return;
+  const nowMs = Date.now();
+  if(window._lastSpokenText === line.text && nowMs - (window._lastSpokenAt||0) < 4000) return; // dedupe click+poll
+  window._lastSpokenText = line.text; window._lastSpokenAt = nowMs;
+  try{
+    const u = new SpeechSynthesisUtterance(line.text);
+    u.lang = 'hi-IN';
+    u.rate = line.speaker==='A' ? 1.08 : 0.95;
+    u.pitch = line.speaker==='A' ? 1.0 : 0.82;
+    const voices = speechSynthesis.getVoices();
+    const v = voices.find(v=>v.lang && v.lang.toLowerCase().startsWith('hi')) || voices.find(v=>/hindi/i.test(v.name));
+    if(v) u.voice = v;
+    speechSynthesis.speak(u);
+  }catch(e){ console.warn('browser voice failed', e); }
+}
 async function refresh(){
   let s; try{ s = await api('/api/status'); }catch(e){ $('statePill').textContent='OFFLINE'; return; }
   const pill = $('statePill');
@@ -243,6 +288,19 @@ async function refresh(){
     feed.innerHTML = s.recent_commentary.slice().reverse().map(l=>
       `<div class="line ${l.speaker}"><span class="tag ${l.speaker}">CASTER ${l.speaker}</span><p>${l.text}</p></div>`).join('');
   }
+  // browser voice: sirf nayi lines bolo (pehli load par backlog chup rahe)
+  if(s.audio.emergency_muted){ try{ if('speechSynthesis' in window) speechSynthesis.cancel(); }catch(e){} }
+  $('voiceNote').innerHTML = s.audio.voice_hint ? `<span class="warn">🔊 ${s.audio.voice_hint}</span>` : '';
+  const cap = s.capture||{};
+  $('capStats').textContent = cap.running ? `(${cap.source} · ${cap.fps} fps · ${cap.frames_processed} processed)` : '(worker idle)';
+  s.recent_commentary.forEach(l=>{
+    const k = l.timestamp+'|'+l.speaker+'|'+l.text;
+    if(!spokenKeys.has(k)){
+      spokenKeys.add(k);
+      if(window._voicePrimed && !s.audio.emergency_muted) speakLine(l);
+    }
+  });
+  window._voicePrimed = true;
   // events
   const evs = s.recent_events.slice().reverse();
   $('events').innerHTML = evs.length ? evs.map(e=>
@@ -274,8 +332,8 @@ $('btnResume').onclick=()=>post('/api/control',{action:'resume'}).then(refresh);
 $('btnStop').onclick=()=>post('/api/control',{action:'stop'}).then(refresh);
 $('btnEmergency').onclick=()=>post('/api/control',{action:'emergency'}).then(()=>setTimeout(refresh,150));
 $('btnClearEmergency').onclick=()=>post('/api/control',{action:'clear_emergency'}).then(refresh);
-$('btnTestA').onclick=()=>post('/api/control',{action:'test_audio',caster:'A'}).then(()=>setTimeout(refresh,300));
-$('btnTestB').onclick=()=>post('/api/control',{action:'test_audio',caster:'B'}).then(()=>setTimeout(refresh,300));
+$('btnTestA').onclick=()=>{ primeBrowserAudio(); speakLine({speaker:'A', text:'Test audio. Main Caster A hoon, meri awaaz bilkul saaf aa rahi hai!'}); post('/api/control',{action:'test_audio',caster:'A'}).then(()=>setTimeout(refresh,300)); };
+$('btnTestB').onclick=()=>{ primeBrowserAudio(); speakLine({speaker:'B', text:'Test audio. Main Caster B hoon, meri awaaz bilkul saaf aa rahi hai!'}); post('/api/control',{action:'test_audio',caster:'B'}).then(()=>setTimeout(refresh,300)); };
 $('btnObs').onclick=async()=>{ const r=await post('/api/obs/test',{}); alert('OBS: '+(r.obs&&r.obs.connected?'Connected — scene: '+(r.obs.current_scene||'?'):'Not connected ('+((r.obs&&r.obs.last_error)||'see logs')+')\nDesktop app par OBS WebSocket enable karke dobara test karo.')); refresh(); };
 $('masterVol').onchange=e=>post('/api/volume',{value:e.target.value/100}).then(refresh);
 $('btnMatchStart').onclick=()=>post('/api/match',{action:'start',tournament:$('tourName').value,match_name:$('matchName').value,match_number:1}).then(refresh);
@@ -302,6 +360,19 @@ $('btnRoiSynth').onclick=async()=>{
     $('roiResult').textContent=`Synthetic analysis done\nsuggested threshold: ${r.profile.killfeed_diff_threshold.toFixed(3)}\ndetected events: ${r.detected_events}\nkillfeed p95 diff: ${r.profile.stats.killfeed.p95_diff}\n(use CLI calibrate on real recording for final values)`;
   } else { $('roiResult').textContent='Analysis failed — see server logs.'; }
 };
+
+function refreshPreview(){ $('previewImg').src = '/preview.png?t=' + Date.now(); }
+$('btnCapSynth').onclick=async()=>{ primeBrowserAudio(); await post('/api/capture/start',{mode:'synthetic'}); setTimeout(()=>{ refreshPreview(); refresh(); }, 600); };
+$('btnCapStop').onclick=async()=>{ await post('/api/capture/stop',{}); refresh(); };
+$('btnPreviewRefresh').onclick=()=>{ refreshPreview(); };
+$('btnObsCheck').onclick=async()=>{
+  const r = await post('/api/obs/checklist',{});
+  if(r && r.steps){
+    $('obsScore').textContent = `— ${r.passed_auto}/${r.total_auto} auto checks`;
+    $('obsSteps').innerHTML = r.steps.map(s=>`<div class="ev">${s.done?'<span class="ok">✔</span>':'<span class="warn">○</span>'} <b>${s.step}</b><br><span class="mut">${s.detail}</span></div>`).join('');
+  }
+};
+setInterval(refreshPreview, 1500);
 
 refresh(); setInterval(refresh, 1200);
 </script>

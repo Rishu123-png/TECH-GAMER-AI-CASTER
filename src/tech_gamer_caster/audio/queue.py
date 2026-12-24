@@ -14,7 +14,7 @@ import time
 
 from ..logging_setup import get_logger
 from ..models import AudioSettings, CasterProfile, CommentaryLine
-from .tts import TTSProvider
+from .tts import TTSProvider, tts_diagnostics
 
 log = get_logger(__name__)
 
@@ -121,5 +121,6 @@ class AudioMixer:
             "spoken_count": self.spoken_count,
             "tts_provider": self.tts.name,
             "tts_simulated": getattr(self.tts, "simulated", False),
+            "voice_hint": tts_diagnostics(self.tts.name)["hint"],
             "master_volume": self.settings.master_volume,
         }

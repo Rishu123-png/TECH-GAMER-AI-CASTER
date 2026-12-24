@@ -16,8 +16,10 @@ from ..app import CasterEngine
 if importlib.util.find_spec("PySide6") is None:  # pragma: no cover
     raise ImportError("PySide6 required: pip install -e .[desktop]")
 
+from PySide6.QtCore import Qt, QTimer  # noqa: E402
+from PySide6.QtGui import QImage, QPixmap  # noqa: E402
 from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QFormLayout,  # noqa: E402
-                               QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+                               QHBoxLayout, QLabel, QLineEdit,
                                QPlainTextEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget)
 
 from .widgets import _card
@@ -60,13 +62,26 @@ class InputPage(QWidget):
         self.preview.setMinimumHeight(90)
         self.preview.setWordWrap(True)
         lay.addWidget(self.preview)
+        self.preview_img = QLabel("capture preview — Start Capture dabao")
+        self.preview_img.setAlignment(Qt.AlignCenter)
+        self.preview_img.setMinimumHeight(200)
+        self.preview_img.setStyleSheet("background:#05070d;border:1px solid #1e2b47;border-radius:10px;")
+        lay.addWidget(self.preview_img)
+        self.cap_stats = QLabel("worker: idle")
+        lay.addWidget(self.cap_stats)
         self.status_label = QLabel("status: idle"); self.status_label.setWordWrap(True)
         lay.addWidget(self.status_label)
         btn_row = QHBoxLayout()
         for text, fn in (("Connect / Verify Source", self._connect),
+                         ("▶ Start Capture (live preview)", self._start_capture),
+                         ("⏹ Stop Capture", self._stop_capture),
                          ("Run Synthetic Rehearsal Frames", self._synthetic)):
             b = QPushButton(text); b.clicked.connect(fn); btn_row.addWidget(b)
         lay.addLayout(btn_row)
+        # preview polling: worker thread frame -> pixmap (UI thread only)
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._poll_preview)
+        self._timer.start(250)
         root.addWidget(frame, 1)
 
         # ---- HUD ROI calibration ------------------------------------------
@@ -132,6 +147,48 @@ class InputPage(QWidget):
         for frame in src.frames():
             self.engine.process_frame(frame)
         self.preview.setText("Synthetic rehearsal complete — Dashboard commentary feed dekho. (Simulated frames/TTS; real gameplay nahi.)")
+
+    # -- live capture worker ---------------------------------------------------
+    def _start_capture(self):
+        from ..capture.replay import ReplaySource
+        from ..capture.screen import ScreenSource, SyntheticSource
+        mode = self.mode.currentText()
+        path = self.replay_path.text().strip()
+        if self.engine.state != "RUNNING":
+            self.engine.start()  # worker sirf RUNNING mein frames process karta hai
+        if mode == "replay":
+            if not path or not os.path.isfile(path):
+                self.status_label.setText("replay capture ke liye pehle sahi file path set karo")
+                return
+            source = ReplaySource(path, sample_interval_sec=self.interval.value() / 10)
+        elif mode == "screen":
+            source = ScreenSource(sample_interval_sec=self.interval.value() / 10)
+        else:
+            source = SyntheticSource(frames_total=100000, killfeed_every=10, sample_interval_sec=0.2)
+        self.engine.start_capture(source)
+        self.status_label.setText(f"capture worker started ({source.name}) — Dashboard par commentary dekho")
+
+    def _stop_capture(self):
+        status = self.engine.stop_capture()
+        cap = status.get("capture") or {}
+        self.status_label.setText(
+            f"capture stopped · seen={cap.get('frames_seen')} processed={cap.get('frames_processed')}")
+
+    def _poll_preview(self):
+        frame = self.engine.preview_frame()
+        if frame is not None:
+            img = QImage(frame.gray, frame.width, frame.height, frame.width,
+                         QImage.Format_Grayscale8).copy()
+            pix = QPixmap.fromImage(img).scaled(
+                self.preview_img.width(), self.preview_img.height(),
+                Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            self.preview_img.setPixmap(pix)
+        cap = self.engine.capture_status()
+        if cap.get("running") or cap.get("frames_seen"):
+            self.cap_stats.setText(
+                f"worker: {cap.get('state')} · {cap.get('source')} · {cap.get('fps')} fps · "
+                f"seen {cap.get('frames_seen')} · processed {cap.get('frames_processed')} · "
+                f"errors {cap.get('errors') or 'none'}")
 
     # -- ROI calibration --------------------------------------------------------
     def _collect_rois(self) -> dict:

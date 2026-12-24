@@ -63,7 +63,18 @@ def make_handler(engine: CasterEngine):
                     self._send(200, DASHBOARD.read_bytes(), "text/html")
                 else:
                     self._send(500, {"error": "dashboard.html missing"}, "application/json")
+            elif self.path == "/preview.png":
+                from ..capture.png import frame_to_png
+                frame = engine.preview_frame()
+                if frame is None:
+                    self._send(404, {"error": "no capture frame yet — start capture first"})
+                else:
+                    try:
+                        self._send(200, frame_to_png(frame), "image/png")
+                    except Exception as exc:
+                        self._send(500, {"error": type(exc).__name__})
             elif self.path == "/api/status":
+                engine.maybe_refresh_obs()
                 self._send(200, engine.snapshot())
             elif self.path == "/api/history":
                 self._send(200, {"sessions": engine.history(20)})
@@ -115,6 +126,25 @@ def make_handler(engine: CasterEngine):
                     result = engine.set_master_volume(float(body.get("value", 0.9)))
                 elif self.path == "/api/obs/test":
                     result = {"obs": engine.test_obs_connection()}
+                elif self.path == "/api/obs/refresh":
+                    engine.maybe_refresh_obs()
+                    result = {"obs": engine.obs.status()}
+                elif self.path == "/api/obs/checklist":
+                    result = engine.obs_checklist()
+                elif self.path == "/api/capture/start":
+                    from ..capture.replay import ReplaySource
+                    from ..capture.screen import ScreenSource, SyntheticSource
+                    mode = str(body.get("mode", "synthetic"))
+                    if mode == "replay":
+                        result = engine.start_capture(ReplaySource(
+                            str(body.get("path", "")), sample_interval_sec=0.5))
+                    elif mode == "screen":
+                        result = engine.start_capture(ScreenSource(sample_interval_sec=0.5))
+                    else:
+                        result = engine.start_capture(SyntheticSource(
+                            frames_total=100000, killfeed_every=10, sample_interval_sec=0.25))
+                elif self.path == "/api/capture/stop":
+                    result = engine.stop_capture()
                 elif self.path == "/api/calibrate/apply":
                     rois = {k: tuple(v) for k, v in (body.get("rois") or {}).items()}
                     result = engine.recalibrate(

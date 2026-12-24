@@ -10,11 +10,11 @@ Sandbox Linux hai (koi Windows GUI, OBS, Free Fire ya API key nahi), isliye live
 |---|---|---|
 | M0 Project Foundation | ✅ Done | pyproject, config (TOML+env secrets), redacting logging, SQLite schema, CLI skeleton |
 | M1 Desktop UI | ✅ Code complete, ⚠️ GUI-verify pending | 11 pages PySide6 mein, sab controls `CasterEngine` se wired; `py_compile` pass. Dashboard polished (state pill, timer, latency graph, confidence ticker, colour feed, state-aware buttons). Windows par launch + screenshot baaki |
-| M2 Gameplay Input | 🟡 Partial | ReplaySource (recorded video), ScreenSource (MSS/Pillow), SyntheticSource implemented. Live window-selection + preview streaming worker baaki |
+| M2 Gameplay Input | ✅ Worker done, window-picker pending | ReplaySource, ScreenSource (MSS/Pillow), SyntheticSource + CaptureWorker (live pump, FPS/stats, preview frame for desktop pixmap + web /preview.png). Specific game-window selection UI baaki |
 | M3 Vision Engine | 🟡 Core + calibration done | ROI-diff kill-feed/zone detection (configurable ROIs) + OCR provider interface (Null/Tesseract/Paddle) + confidence + `calibrate` CLI/UI sliders se threshold tuning. Real Free Fire footage par calibration baaki |
 | M4 Validation + Memory | ✅ Done (unit-tested) | Confidence gate, per-match isolated memory, dedup/cooldown, audit log |
 | M5 AI Commentary Brain | ✅ Template + Groq interface | Offline Hinglish template brain (tested), GroqProvider with template fallback. Real Groq key se Hinglish quality test baaki |
-| M6 Dual TTS | 🟡 Queue done, voices pending | Sequential no-overlap queue, per-caster mute/volume, emergency stop (tested). Windows SAPI/Edge voice quality live test baaki |
+| M6 Dual TTS | 🟡 Queue + playback done, voice quality pending | Sequential no-overlap queue, per-caster mute/volume, emergency stop (tested). Edge playback chain (sounddevice+soundfile → Windows player) added, voice diagnostics hint har dashboard par. Windows SAPI/Edge voice quality + browser-voice audition tumhare PC/browser par baaki |
 | M7 OBS Integration | 🟡 Client done, routing test pending | WebSocket v5 auth (hash unit-tested), connect/status. OBS mein audio routing + private recording review baaki |
 | M8 Reliability + Rehearsal | 🟡 Packaging ready, rehearsal tumhare PC par | PyInstaller spec + `scripts/build_exe.py/.bat` + Windows setup script (`setup_windows.ps1/.bat`) taiyar — .exe Windows par build hona baaki. Recorded match replay test, latency benchmark tumhare PC par |
 

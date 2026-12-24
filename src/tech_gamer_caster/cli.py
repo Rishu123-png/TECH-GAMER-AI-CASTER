@@ -154,12 +154,86 @@ def cmd_roi_map(args) -> int:
     return 0
 
 
+def cmd_capture(args) -> int:
+    """Live capture worker rehearsal: pump a source into the engine for N seconds."""
+    from .capture.replay import ReplaySource
+    from .capture.screen import ScreenSource, SyntheticSource
+
+    engine = _engine(args)
+    engine.start_match(args.tournament if hasattr(args, "tournament") else "TECH GAMER",
+                       "Capture rehearsal", 1)
+    engine.start()
+    if args.source == "synthetic":
+        source = SyntheticSource(frames_total=args.frames, killfeed_every=6, sample_interval_sec=0.1)
+    elif args.source == "replay":
+        if not args.file:
+            print("--source replay needs --file <match.mp4>", file=sys.stderr)
+            engine.close()
+            return 2
+        source = ReplaySource(args.file, sample_interval_sec=0.5)
+    else:
+        source = ScreenSource(sample_interval_sec=0.5)
+    print(f"CAPTURE WORKER — source={args.source} for ~{args.seconds}s (engine RUNNING)")
+    try:
+        engine.start_capture(source)
+        deadline = time.time() + args.seconds
+        shown = 0
+        while time.time() < deadline:
+            lines = engine.snapshot()["recent_commentary"]
+            while shown < len(lines):
+                print(f"[{lines[shown]['speaker']}] {lines[shown]['text']}")
+                shown += 1
+            if not engine.capture_status().get("running"):
+                break
+            time.sleep(0.2)
+    except CaptureError as exc:
+        print(f"capture error: {exc}", file=sys.stderr)
+        engine.close()
+        return 2
+    finally:
+        status = engine.stop_capture()
+        print(f"capture stats: {status.get('capture') or status}")
+        print(f"memory: {engine.snapshot()['memory']}")
+        engine.end_match()
+        engine.close()
+    return 0
+
+
+def cmd_groq_test(args) -> int:
+    """Compare LLM providers/models on fixed verified scenarios (harness)."""
+    import json as _json
+    from .brain.harness import build_groq_providers, format_report, run_comparison
+    from .brain.providers import TemplateBrainProvider
+
+    cfg = AppConfig.load(getattr(args, "config", None))
+    providers: dict = {"template (baseline)": TemplateBrainProvider()}
+    if not args.dry_run:
+        key = cfg.groq_api_key
+        if not key:
+            print("GROQ_API_KEY set nahi hai (environment variable). Dry-run baseline ke liye:\n"
+                  "  python -m tech_gamer_caster groq-test --dry-run", file=sys.stderr)
+            return 2
+        models = [m.strip() for m in args.models.split(",") if m.strip()]
+        providers.update(build_groq_providers(key, models))
+        print(f"Live Groq comparison: {', '.join(models)}")
+    else:
+        print("DRY RUN — sirf template baseline (koi network/API call nahi).")
+    results = run_comparison(providers)
+    print(format_report(results))
+    if args.out:
+        from pathlib import Path
+        Path(args.out).write_text(_json.dumps(results, indent=2), encoding="utf-8")
+        print(f"\nJSON report written: {args.out}")
+    return 0
+
+
 def cmd_doctor(args) -> int:
     checks = {}
     for mod, label in [("PySide6", "desktop UI"), ("cv2", "OpenCV vision"),
                        ("mss", "screen capture"), ("PIL", "Pillow"),
                        ("websockets", "OBS websocket"), ("edge_tts", "Edge TTS"),
-                       ("sounddevice", "audio playback"), ("paddleocr", "PaddleOCR")]:
+                       ("sounddevice", "audio playback"), ("soundfile", "audio decode (mp3)"),
+                       ("PyInstaller", "exe packaging"), ("paddleocr", "PaddleOCR")]:
         checks[label] = importlib.util.find_spec(mod) is not None
     cfg = AppConfig.load(getattr(args, "config", None))
     print("TECH GAMER AI CASTER — doctor")
@@ -214,6 +288,20 @@ def build_parser() -> argparse.ArgumentParser:
 
     rm = sub.add_parser("roi-map", help="print current HUD ROI layout as ASCII map")
     rm.set_defaults(func=cmd_roi_map)
+
+    gt = sub.add_parser("groq-test", help="compare Groq models vs template baseline on fixed scenarios")
+    gt.add_argument("--models", default="llama-3.3-70b-versatile,llama-3.1-8b-instant",
+                    help="comma-separated Groq model ids")
+    gt.add_argument("--dry-run", action="store_true", help="template baseline only (no network, no key)")
+    gt.add_argument("--out", default=None, help="write JSON report to this path")
+    gt.set_defaults(func=cmd_groq_test)
+
+    cap = sub.add_parser("capture", help="run live capture worker on a source (synthetic/replay/screen)")
+    cap.add_argument("--source", default="synthetic", choices=["synthetic", "replay", "screen"])
+    cap.add_argument("--file", default=None, help="replay video path (for --source replay)")
+    cap.add_argument("--seconds", type=float, default=10.0)
+    cap.add_argument("--frames", type=int, default=200)
+    cap.set_defaults(func=cmd_capture)
 
     doc = sub.add_parser("doctor", help="environment checks")
     doc.set_defaults(func=cmd_doctor)

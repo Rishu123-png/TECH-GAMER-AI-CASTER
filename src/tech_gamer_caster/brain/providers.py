@@ -187,12 +187,16 @@ class GroqProvider(LLMProvider):
     API_URL = "https://api.groq.com/openai/v1/chat/completions"
 
     def __init__(self, api_key: str | None, model: str = "llama-3.3-70b-versatile",
-                 timeout_sec: float = 8.0, max_retries: int = 1, fallback: LLMProvider | None = None):
+                 timeout_sec: float = 8.0, max_retries: int = 1, fallback: LLMProvider | None = None,
+                 transport=None):
         self.api_key = api_key
         self.model = model
         self.timeout_sec = timeout_sec
         self.max_retries = max(0, max_retries)
         self.fallback = fallback or TemplateBrainProvider()
+        # transport(payload, timeout) -> parsed response dict. Injectable so
+        # the comparison harness/tests run without network or a real key.
+        self.transport = transport
 
     def generate(self, event, memory, casters, settings):
         if not self.api_key:
@@ -231,12 +235,15 @@ class GroqProvider(LLMProvider):
                 {"role": "user", "content": user_prompt},
             ],
         }
-        req = urllib.request.Request(
-            self.API_URL, data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json",
-                     "Authorization": f"Bearer {self.api_key}"}, method="POST")
-        with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
-            body = json.loads(resp.read().decode("utf-8"))
+        if self.transport is not None:
+            body = self.transport(payload, self.timeout_sec)
+        else:
+            req = urllib.request.Request(
+                self.API_URL, data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json",
+                         "Authorization": f"Bearer {self.api_key}"}, method="POST")
+            with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
         content = body["choices"][0]["message"]["content"]
         data = json.loads(content)
         out: list[CommentaryLine] = []

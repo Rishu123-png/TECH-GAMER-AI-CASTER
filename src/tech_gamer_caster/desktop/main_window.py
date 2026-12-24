@@ -209,7 +209,8 @@ class AudioStudioPage(QWidget):
         st = self.engine.mixer.status()
         self.status_label.setText(
             f"provider={st['tts_provider']} simulated={st['tts_simulated']} queue={st['queue_depth']} "
-            f"speaking={st['speaking']} emergency_muted={st['emergency_muted']} spoken={st['spoken_count']}")
+            f"speaking={st['speaking']} emergency_muted={st['emergency_muted']} spoken={st['spoken_count']}\n"
+            f"{st.get('voice_hint', '')}")
 
 
 class AIEnginePage(QWidget):
@@ -264,6 +265,12 @@ class OBSPage(QWidget):
         lay.addWidget(self.status_label)
         b = QPushButton("Connect / Test OBS")
         b.clicked.connect(self._connect); lay.addWidget(b)
+        self.steps_view = QPlainTextEdit(); self.steps_view.setReadOnly(True)
+        self.steps_view.setPlaceholderText("Routing checklist — Connect ke baad 'Refresh Checklist' dabao. "
+                                           "Full runbook: docs/OBS_ROUTING_RUNBOOK.md")
+        lay.addWidget(self.steps_view)
+        b2 = QPushButton("Refresh Routing Checklist")
+        b2.clicked.connect(self._refresh_checklist); lay.addWidget(b2)
         lay.addWidget(QLabel("Audio routing checklist: app → Windows output device that OBS captures (e.g. system/desktop audio or virtual cable) "
                              "→ private OBS recording must contain BOTH caster voices clearly, no clipping/overlap. "
                              "Voice audible in this app alone is NOT proof of OBS routing."))
@@ -276,6 +283,21 @@ class OBSPage(QWidget):
         self.engine.obs.password = self.password.text() or self.engine.config.obs_password
         st = self.engine.obs.connect()
         self.status_label.setText(f"OBS: {'connected, scene=' + str(st.get('current_scene')) if st['connected'] else 'FAILED — ' + str(st.get('last_error'))}")
+        self._refresh_checklist()
+
+    def _refresh_checklist(self):
+        try:
+            chk = self.engine.obs_checklist()
+        except Exception as exc:
+            self.steps_view.setPlainText(f"checklist failed: {exc}")
+            return
+        lines = [f"auto-checks passed: {chk['passed_auto']}/{chk['total_auto']}"]
+        if chk["audio_inputs"]:
+            lines.append("audio inputs: " + ", ".join(i["name"] for i in chk["audio_inputs"]))
+        lines.append("")
+        for s in chk["steps"]:
+            lines.append(f"{'✔' if s['done'] else '○'} {s['step']}\n    {s['detail']}")
+        self.steps_view.setPlainText("\n".join(lines))
 
 
 class HistoryPage(QWidget):

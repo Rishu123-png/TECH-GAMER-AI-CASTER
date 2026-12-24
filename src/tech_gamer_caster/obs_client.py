@@ -104,6 +104,30 @@ class OBSClient:
             log.warning("%s", self.last_error)
         return self.status()
 
+    def list_audio_inputs(self) -> list[dict]:
+        """List OBS audio-capable inputs (for routing verification).
+
+        Uses GetInputList (obs-websocket v5) and keeps inputs whose kind
+        looks audio-related (wasapi/pulse/coreaudio/output-capture …).
+        Returns [] when disconnected or on any protocol hiccup — the
+        runbook checklist treats 'unknown' honestly, never as success.
+        """
+        if not self.connected:
+            return []
+        try:
+            data = self._request("GetInputList")
+        except Exception as exc:
+            log.warning("OBS GetInputList failed: %s", exc)
+            return []
+        out = []
+        for item in data.get("inputs") or []:
+            kind = str(item.get("inputKind", "")).lower()
+            name = str(item.get("inputName", ""))
+            if any(k in kind for k in ("audio", "capture", "wasapi", "pulse", "coreaudio", "alsa")) \
+                    or "audio" in name.lower():
+                out.append({"name": name, "kind": item.get("inputKind", "")})
+        return out
+
     def disconnect(self) -> None:
         try:
             if self._ws is not None:
