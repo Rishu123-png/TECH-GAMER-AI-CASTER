@@ -174,6 +174,24 @@
       <p class="note">Avg latency: <b id="latVal">—</b> ms · Uncertain events suppressed: <b id="uncVal">—</b></p>
     </div>
     <div class="card">
+      <h2>👁 Vision Readout — screen par kya padha?</h2>
+      <div class="stat"><span class="mut">OCR Engine</span><b id="vrOcr">—</b></div>
+      <div class="stat"><span class="mut">Player Count (OCR)</span><b id="vrCount">—</b></div>
+      <div class="stat"><span class="mut">Zone Timer (OCR)</span><b id="vrTimer">—</b></div>
+      <label class="note">OCR Engine switch</label>
+      <select id="ocrSelect" style="width:100%;background:#0a1222;border:1px solid var(--line);color:var(--txt);border-radius:9px;padding:7px 10px">
+        <option value="auto">Auto (Paddle → Tesseract → None)</option>
+        <option value="paddle">PaddleOCR</option>
+        <option value="tesseract">Tesseract</option>
+        <option value="none">None (sirf ROI diff)</option>
+      </select>
+      <div class="note" style="margin-top:8px">Last feed entries (OCR names):</div>
+      <div id="vrFeed" class="mono"><div class="note">koi naam nahi padha abhi — capture chalao, OCR on karo, game mein kill feed aane do.</div></div>
+      <details style="margin-top:6px"><summary class="note">Last OCR raw text</summary>
+        <div id="vrRaw" class="mono" style="white-space:pre-wrap;word-break:break-word">(empty)</div></details>
+      <p class="note">Naam sirf tab announce hote hain jab OCR ne screen par padha ho — garbled read par generic commentary aayegi, naam invent nahi hoga.</p>
+    </div>
+    <div class="card">
       <h2>🎯 HUD ROI Calibration</h2>
       <div class="note mono" id="roiNow">loading ROIs…</div>
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:6px;margin-top:8px">
@@ -356,6 +374,15 @@ async function refresh(){
   // decisions
   const decs = s.decisions.slice().reverse();
   $('decisions').innerHTML = decs.length ? decs.map(d=>`<div>${d.event_type} → <b>${d.decision}</b> (${d.lines.length} lines)</div>`).join('') : '<div class="note">—</div>';
+  // Vision readout (real screen reading proof)
+  const vr = s.vision||{};
+  $('vrOcr').innerHTML = vr.ocr_provider==='none' ? '<span class="warn">none (naam nahi padhe jayenge)</span>' : `<span class="ok">${vr.ocr_provider}</span>`;
+  $('vrCount').textContent = vr.player_count_read!=null ? vr.player_count_read : '—';
+  $('vrTimer').textContent = vr.zone_timer_sec!=null ? Math.floor(vr.zone_timer_sec/60)+':'+String(vr.zone_timer_sec%60).padStart(2,'0') : '—';
+  if(vr.feed_entries && vr.feed_entries.length){
+    $('vrFeed').innerHTML = vr.feed_entries.map(e=>`<div>${e.killer||'?'} → <b>${e.victim||'?'}</b> <span class="mut">(${e.action}, conf ${e.confidence})</span></div>`).join('');
+  } else { $('vrFeed').innerHTML = '<div class="note">koi naam nahi padha abhi — capture chalao, OCR on karo, game mein kill feed aane do.</div>'; }
+  $('vrRaw').textContent = vr.last_ocr_text ? vr.last_ocr_text : '(empty)';
   // ROI calibration readout
   const vs = s.vision_settings||{}; const rois = vs.rois||{};
   $('roiNow').innerHTML = Object.keys(rois).map(k=>`${k}: [${rois[k].map(v=>v.toFixed(2)).join(', ')}]`).join('<br>')
@@ -452,6 +479,8 @@ $('btnElKey').onclick=async()=>{
   $('aiStatus').textContent = r ? `ElevenLabs key saved (${r.elevenlabs_masked||'•••'})` : 'ElevenLabs key save failed.';
   refresh();
 };
+
+$('ocrSelect').onchange=async(e)=>{ await post('/api/vision/ocr',{provider:e.target.value}); refresh(); };
 
 refresh(); setInterval(refresh, 1200);
 </script>

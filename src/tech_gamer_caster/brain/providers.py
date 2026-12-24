@@ -91,8 +91,27 @@ class TemplateBrainProvider(LLMProvider):
                 "Aur match live hai! Pehla zone aane se pehle hi teams settle hone lagi hain.",
             ])
             b_text = "Shuruaat mein sabse important hai safe positioning — dekhte hain kaun kitni jaldi set hota hai."
+        elif et == EventType.KNOCK_DOWN:
+            killer = (event.metadata or {}).get("killer")
+            if event.player_name and killer:
+                a_text = self._pick(str(et), [
+                    f"{killer} ne {who} ko knock kar diya hai! Feed par saaf dikh raha hai — abhi revive ka chance baki hai!",
+                    f"Knock down! {who} gir gaya hai {killer} ki fight mein — team ko turant revive par nazar rakhni hogi.",
+                ])
+            elif event.player_name:
+                a_text = f"{who} knock ho gaya hai! Ab dekhna hoga team revive kar pati hai ya nahi."
+            else:
+                a_text = "Ek player knock ho gaya hai! Revive race shuru ho gayi hai."
+            b_text = "Knock ka matlab fight abhi khatam nahi — jo team pehle revive karegi, wahi advantage legi."
         elif et in (EventType.KILL_FEED_CHANGE, EventType.CONFIRMED_ELIMINATION):
-            if event.player_name:
+            killer = (event.metadata or {}).get("killer")
+            if event.player_name and killer and killer != event.player_name:
+                a_text = self._pick(str(et), [
+                    f"{killer} ne {who} ko eliminate kar diya hai! Kill feed par bilkul saaf dikh raha hai.",
+                    f"Confirmation mil gaya — {killer} ke haathon {who} match se bahar! Kya fight thi.",
+                    f"{who} out! {killer} ne is engagement ko apne naam kar liya hai.",
+                ])
+            elif event.player_name:
                 a_text = self._pick(str(et), [
                     f"Confirmation mil gaya hai — {who} eliminate ho gaya hai! Feed par saaf dikh raha hai.",
                     f"{who} ka elimination confirm! Isse match ka balance badal sakta hai.",

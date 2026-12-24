@@ -56,6 +56,11 @@ class InputPage(QWidget):
         form.addRow("Input mode", self.mode)
         form.addRow("Replay file (recorded match)", self.replay_path)
         form.addRow("Frame sampling interval", self.interval)
+        self.monitor_spin = QSpinBox(); self.monitor_spin.setRange(0, 9); self.monitor_spin.setValue(1)
+        form.addRow("Monitor (screen mode)", self.monitor_spin)
+        self.window_edit = QLineEdit()
+        self.window_edit.setPlaceholderText("game window title contains… (khali = poori screen/monitor)")
+        form.addRow("Game window title (screen mode)", self.window_edit)
         lay.addLayout(form)
         self.preview = QLabel("Preview: no source connected.\nRehearsal path: Replay mode with a recorded match video (.vision extra), "
                               "ya CLI: python -m tech_gamer_caster replay --file match.mp4")
@@ -162,7 +167,9 @@ class InputPage(QWidget):
                 return
             source = ReplaySource(path, sample_interval_sec=self.interval.value() / 10)
         elif mode == "screen":
-            source = ScreenSource(sample_interval_sec=self.interval.value() / 10)
+            source = ScreenSource(monitor=self.monitor_spin.value(),
+                                  window_title=self.window_edit.text().strip() or None,
+                                  sample_interval_sec=self.interval.value() / 10)
         else:
             source = SyntheticSource(frames_total=100000, killfeed_every=10, sample_interval_sec=0.2)
         self.engine.start_capture(source)

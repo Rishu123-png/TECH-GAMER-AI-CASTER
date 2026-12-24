@@ -52,10 +52,11 @@ class TesseractOCR(OCRProvider):
 
     def __init__(self, binary: str = "tesseract"):
         self.binary = binary
+        self.name = "tesseract" if shutil.which(binary) is not None else "none"
         self.available = shutil.which(binary) is not None
 
     def read_hud(self, frame: "Frame") -> tuple[str, int | None]:
-        from .detector import KILLFEED_ROI, PLAYERCOUNT_ROI, roi_bytes
+        from .detector import KILLFEED_ROI, PLAYERCOUNT_ROI, ZONE_ROI, roi_bytes
         if not self.available:
             return "", None
         try:
@@ -63,7 +64,7 @@ class TesseractOCR(OCRProvider):
         except Exception:
             return "", None
         texts: list[str] = []
-        for roi in (PLAYERCOUNT_ROI, KILLFEED_ROI):
+        for roi in (PLAYERCOUNT_ROI, KILLFEED_ROI, ZONE_ROI):
             data = roi_bytes(frame, *roi)
             w = int((roi[2] - roi[0]) * frame.width)
             h = int((roi[3] - roi[1]) * frame.height)
@@ -97,7 +98,12 @@ class PaddleOCRProvider(OCRProvider):  # pragma: no cover - needs heavy optional
     def read_hud(self, frame: Frame) -> tuple[str, int | None]:
         if self._ocr is None:
             return "", None
-        result = self._ocr.ocr(frame.gray, cls=False)
+        try:
+            import numpy as np
+            img = np.frombuffer(frame.gray, dtype=np.uint8).reshape(frame.height, frame.width)
+        except Exception:
+            return "", None  # numpy ships with the .[ocr]/.[vision] extras
+        result = self._ocr.ocr(img, cls=False)
         parts = []
         for page in result or []:
             for item in page or []:
@@ -107,3 +113,39 @@ class PaddleOCRProvider(OCRProvider):  # pragma: no cover - needs heavy optional
                     continue
         text = " ".join(parts)
         return text, parse_player_count(text)
+
+
+def build_ocr_provider(name: str = "auto") -> OCRProvider:
+    """Resolve an OCR engine by name; 'auto' = Paddle → Tesseract → Null.
+
+    Returns a provider whose ``name`` attribute says what was actually
+    selected (dashboards show this so the user knows if reading is real
+    or simulated). Never raises: worst case is NullOCR (reads nothing,
+    ROI-diff detection still works).
+    """
+    wanted = (name or "auto").lower()
+    if wanted in ("paddle", "auto"):
+        paddle = PaddleOCRProvider()
+        if paddle._ocr is not None:
+            paddle.name = "paddle"
+            return paddle
+        if wanted == "paddle":
+            paddle.name = "none (paddleocr not installed)"
+            return paddle
+    if wanted in ("tesseract", "auto"):
+        tess = TesseractOCR()
+        if tess.available:
+            tess.name = "tesseract"
+            return tess
+        if wanted == "tesseract":
+            tess.name = "none (tesseract binary not found)"
+            return tess
+    null = NullOCR()
+    null.name = "none"
+    return null
+
+
+# Provider display name attribute (set by build_ocr_provider; default for direct use)
+NullOCR.name = "none"
+TesseractOCR.name = "tesseract"
+PaddleOCRProvider.name = "paddle"

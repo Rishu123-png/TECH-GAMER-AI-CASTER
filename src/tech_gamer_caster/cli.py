@@ -178,11 +178,21 @@ def cmd_capture(args) -> int:
         engine.start_capture(source)
         deadline = time.time() + args.seconds
         shown = 0
+        seen_feed: set[str] = set()
         while time.time() < deadline:
-            lines = engine.snapshot()["recent_commentary"]
+            snap = engine.snapshot()
+            lines = snap["recent_commentary"]
             while shown < len(lines):
                 print(f"[{lines[shown]['speaker']}] {lines[shown]['text']}")
                 shown += 1
+            vr = snap.get("vision") or {}
+            if vr.get("ocr_provider") not in (None, "none"):
+                for e in vr.get("feed_entries") or []:
+                    key = f"{e.get('killer')}->{e.get('victim')}:{e.get('action')}:{vr.get('last_ocr_at')}"
+                    if key not in seen_feed:
+                        seen_feed.add(key)
+                        print(f"[READ] {e.get('killer') or '?'} -> {e.get('victim') or '?'} "
+                              f"({e.get('action')}, conf {e.get('confidence')})  raw: {e.get('raw', '')[:70]}")
             if not engine.capture_status().get("running"):
                 break
             time.sleep(0.2)

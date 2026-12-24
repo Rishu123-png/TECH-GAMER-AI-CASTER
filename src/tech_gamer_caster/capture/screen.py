@@ -18,14 +18,85 @@ from .base import CaptureError, FrameSource
 log = get_logger(__name__)
 
 
+def list_monitors() -> list[dict]:
+    """Available monitors via mss (empty-ish fallback with a clear label)."""
+    try:
+        import mss
+        with mss.mss() as sct:
+            return [{"index": i, "name": m.get("device", f"Monitor {i}"),
+                     "width": m.get("width", 0), "height": m.get("height", 0)}
+                    for i, m in enumerate(sct.monitors)]
+    except Exception:
+        return [{"index": 1, "name": "primary (mss not installed: pip install -e .[vision])",
+                 "width": 0, "height": 0}]
+
+
+def list_windows(limit: int = 60) -> list[dict]:
+    """Visible titled windows on Windows (pywin32). Anywhere else: []."""
+    try:
+        import win32gui
+    except Exception:
+        return []
+    out: list[dict] = []
+
+    def _cb(hwnd, _):
+        try:
+            if win32gui.IsWindowVisible(hwnd):
+                title = win32gui.GetWindowText(hwnd).strip()
+                if len(title) >= 3 and len(out) < limit:
+                    out.append({"hwnd": int(hwnd), "title": title})
+        except Exception:
+            pass
+        return True
+
+    try:
+        win32gui.EnumWindows(_cb, None)
+    except Exception:
+        return []
+    return out
+
+
 class ScreenSource(FrameSource):
     name = "screen"
 
-    def __init__(self, monitor: int = 1, sample_interval_sec: float = 0.5, max_frames: int | None = None):
+    def __init__(self, monitor: int = 1, sample_interval_sec: float = 0.5,
+                 max_frames: int | None = None, window_title: str | None = None):
         self.monitor = monitor
         self.sample_interval_sec = sample_interval_sec
         self.max_frames = max_frames
+        # If set (e.g. "Free Fire"), capture that window's rect (re-located
+        # every frame so drags/resizes are followed). Windows-only feature.
+        self.window_title = (window_title or "").strip() or None
         self._stopped = False
+
+    def _locate_window(self) -> dict | None:
+        if not self.window_title:
+            return None
+        try:
+            import win32gui
+        except Exception:
+            return None
+        target = self.window_title.lower()
+        found: dict | None = None
+
+        def _cb(hwnd, _):
+            nonlocal found
+            try:
+                title = win32gui.GetWindowText(hwnd)
+                if target in title.lower() and win32gui.IsWindowVisible(hwnd):
+                    l, t, r, b = win32gui.GetWindowRect(hwnd)
+                    if r - l >= 100 and b - t >= 100:
+                        found = {"left": l, "top": t, "width": r - l, "height": b - t}
+                        return False
+            except Exception:
+                pass
+            return True
+
+        try:
+            win32gui.EnumWindows(_cb, None)
+        except Exception:
+            return None
+        return found
 
     def stop(self) -> None:
         self._stopped = True
@@ -40,7 +111,7 @@ class ScreenSource(FrameSource):
                 mon = sct.monitors[min(self.monitor, len(sct.monitors) - 1)]
                 yielded = 0
                 while not self._stopped:
-                    shot = sct.grab(mon)
+                    shot = sct.grab(self._locate_window() or mon)
                     # BGRA -> luminance, dependency-free
                     raw = shot.bgra
                     gray = bytes((raw[i] * 114 + raw[i + 1] * 587 + raw[i + 2] * 299) // 1000

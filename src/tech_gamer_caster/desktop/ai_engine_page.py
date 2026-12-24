@@ -40,6 +40,10 @@ class AIEnginePage(QWidget):
         from PySide6.QtCore import Qt
         self.threshold = QSlider(Qt.Horizontal); self.threshold.setRange(50, 95)
         self.threshold.setValue(int(engine.config.vision.confidence_threshold * 100))
+        self.ocr_combo = QComboBox()
+        self.ocr_combo.addItems(["auto", "paddle", "tesseract", "none"])
+        self.ocr_combo.setCurrentText(engine.config.vision.ocr_provider)
+        form.addRow("OCR Engine (screen reading: naam/count)", self.ocr_combo)
         form.addRow("AI Provider (LLM Brain)", self.provider)
         form.addRow("Model", self.model)
         form.addRow("Base URL (custom/Ollama)", self.base_url)
@@ -126,6 +130,7 @@ class AIEnginePage(QWidget):
         self.refresh_status()
 
     def _apply_provider(self):
+        self.engine.set_ocr_provider(self.ocr_combo.currentText())
         pid = self.provider.currentData() or "template"
         p = self.engine.config.providers
         p.llm_timeout_sec = float(self.timeout.value())

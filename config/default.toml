@@ -21,6 +21,7 @@ unverified_announcements = false
 
 [vision]
 confidence_threshold = 0.70
+ocr_provider = "auto"   # auto=paddle>tesseract>none (names sirf OCR se aate hain)
 kill_elimination_threshold = 0.80
 sample_interval_sec = 0.5
 killfeed_diff_threshold = 0.06

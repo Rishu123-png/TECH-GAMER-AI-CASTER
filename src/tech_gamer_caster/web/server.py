@@ -147,6 +147,10 @@ def make_handler(engine: CasterEngine):
                     result = engine.save_elevenlabs_key(str(body.get("key", "")))
                 elif self.path == "/api/tts/provider":
                     result = engine.set_tts_provider(str(body.get("provider", "null")))
+                elif self.path == "/api/vision/ocr":
+                    result = engine.set_ocr_provider(str(body.get("provider", "auto")))
+                elif self.path == "/api/vision/readout":
+                    result = {"vision": engine.vision_readout()}
                 elif self.path == "/api/capture/start":
                     from ..capture.replay import ReplaySource
                     from ..capture.screen import ScreenSource, SyntheticSource
@@ -155,7 +159,10 @@ def make_handler(engine: CasterEngine):
                         result = engine.start_capture(ReplaySource(
                             str(body.get("path", "")), sample_interval_sec=0.5))
                     elif mode == "screen":
-                        result = engine.start_capture(ScreenSource(sample_interval_sec=0.5))
+                        result = engine.start_capture(ScreenSource(
+                            monitor=int(body.get("monitor", 1)),
+                            window_title=body.get("window_title") or None,
+                            sample_interval_sec=0.5))
                     else:
                         result = engine.start_capture(SyntheticSource(
                             frames_total=100000, killfeed_every=10, sample_interval_sec=0.25))

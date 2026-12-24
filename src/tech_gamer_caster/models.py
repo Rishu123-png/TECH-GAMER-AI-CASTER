@@ -16,6 +16,7 @@ from enum import Enum
 class EventType(str, Enum):
     MATCH_START = "match_start"
     KILL_FEED_CHANGE = "kill_feed_change"
+    KNOCK_DOWN = "knock_down"
     CONFIRMED_ELIMINATION = "confirmed_elimination"
     MULTIPLE_ENGAGEMENTS = "multiple_engagements"
     SAFE_ZONE_CHANGE = "safe_zone_change"
@@ -133,6 +134,10 @@ class VisionSettings:
     # calibration CLI / dashboards / config [vision.rois]. Detector uses
     # "killfeed", "player_count" (OCR), "zone" keys.
     rois: dict = field(default_factory=lambda: dict(DEFAULT_ROIS))
+    # OCR engine for reading HUD text (names/counts/timers):
+    #   "auto"     -> PaddleOCR if installed, else Tesseract if present, else none
+    #   "paddle" | "tesseract" | "none"
+    ocr_provider: str = "auto"
 
     def roi(self, name: str) -> tuple[float, float, float, float]:
         raw = self.rois.get(name) or DEFAULT_ROIS.get(name) or (0.0, 0.0, 1.0, 1.0)

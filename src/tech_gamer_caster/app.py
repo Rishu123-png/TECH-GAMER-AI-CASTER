@@ -20,7 +20,7 @@ from .memory import EventValidator, MatchMemory
 from .models import CasterProfile, EventType, GameEvent
 from .obs_client import OBSClient
 from .vision.detector import EventDetector, Frame
-from .vision.ocr import NullOCR
+from .vision.ocr import build_ocr_provider
 
 log = get_logger(__name__)
 
@@ -35,7 +35,9 @@ class CasterEngine:
         self.memory = MatchMemory(self.config.vision.event_cooldown_sec)
         self.memory.reset()
         self.validator = EventValidator(self.config.vision, self.config.commentary)
-        self.detector = EventDetector(self.config.vision, ocr=NullOCR())
+        from .vision.ocr import build_ocr_provider
+        self.detector = EventDetector(self.config.vision,
+                                      ocr=build_ocr_provider(self.config.vision.ocr_provider))
         self.template_brain = TemplateBrainProvider()
         self.orchestrator = CommentaryOrchestrator(
             self._build_provider(), self.validator, self.config.commentary)
@@ -261,6 +263,29 @@ class CasterEngine:
             log.info("ROI calibration applied: %s thr=%.4f", merged,
                      self.config.vision.killfeed_diff_threshold)
             return {**self.snapshot(), "calibration_error": None}
+
+    def set_ocr_provider(self, name: str) -> dict:
+        """Switch OCR engine live (auto/paddle/tesseract/none)."""
+        with self._lock:
+            self.config.vision.ocr_provider = (name or "auto").lower()
+            self.detector.ocr = build_ocr_provider(self.config.vision.ocr_provider)
+            log.info("OCR provider set: %s (resolved: %s)", self.config.vision.ocr_provider,
+                     self.detector.ocr_name)
+            return self.snapshot()
+
+    def vision_readout(self) -> dict:
+        """What the screen last said — proof of real reading for dashboards."""
+        d = self.detector
+        return {
+            "ocr_provider": d.ocr_name,
+            "ocr_requested": self.config.vision.ocr_provider,
+            "last_ocr_text": (d.last_ocr_text or "")[-600:],
+            "last_ocr_at": d.last_ocr_at,
+            "player_count_read": d.last_player_count_read,
+            "zone_timer_sec": d.last_zone_timer,
+            "feed_entries": d.last_feed_entries,
+            "frames_seen": d._frames_seen,
+        }
 
     # -- match lifecycle ---------------------------------------------------------
     def start_match(self, tournament_name="", match_name="", match_number=None) -> dict:
@@ -561,7 +586,9 @@ class CasterEngine:
                 "repetition_guard": self.config.commentary.repetition_guard,
                 "unverified_announcements": self.config.commentary.unverified_announcements,
             },
+            "vision": self.vision_readout(),
             "vision_settings": {
+                "ocr_provider": self.config.vision.ocr_provider,
                 "confidence_threshold": self.config.vision.confidence_threshold,
                 "killfeed_diff_threshold": self.config.vision.killfeed_diff_threshold,
                 "sample_interval_sec": self.config.vision.sample_interval_sec,
