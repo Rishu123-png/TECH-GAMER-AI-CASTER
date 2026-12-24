@@ -350,5 +350,61 @@ class TestDownloadScript(unittest.TestCase):
         self.assertFalse(report["ok"])
 
 
+class TestDemoScript(unittest.TestCase):
+    """Phase 5 tooling: demo script end-to-end with a mocked pipeline.
+    (Real samples can only be generated on the user's Windows PC —
+    HuggingFace is unreachable from the sandbox.)"""
+
+    def _load_demo(self):
+        import importlib.util
+        path = os.path.join(os.path.dirname(__file__), "..", "scripts", "kokoro_demo.py")
+        spec = importlib.util.spec_from_file_location("kokoro_demo", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_demo_generates_five_samples_with_mock(self):
+        import json
+        mod = self._load_demo()
+        factory = FakeFactory()
+
+        def fake_provider(**kw):
+            kw.pop("out_dir", None)
+            return KokoroTTSProvider(pipeline_factory=factory,
+                                     cuda_probe=lambda: False,
+                                     out_dir=kw.pop("out_dir", tempfile.mkdtemp()),
+                                     **kw)
+
+        with tempfile.TemporaryDirectory() as td, \
+                patch.object(mod, "KokoroTTSProvider", fake_provider):
+            rc = mod.main(["--out", td, "--device", "cpu",
+                           "--model-path", "hexgrad/Kokoro-82M"])
+            self.assertEqual(rc, 0)
+            for name in ("caster_a.wav", "caster_b.wav", "hindi.wav",
+                         "english.wav", "hinglish.wav"):
+                self.assertTrue(os.path.isfile(os.path.join(td, name)), name)
+            with open(os.path.join(td, "kokoro_demo_report.json"), encoding="utf-8") as fh:
+                report = json.load(fh)
+            self.assertEqual(len(report["samples"]), 5)
+            self.assertTrue(all(s["ok"] for s in report["samples"]))
+            langs = {s["lang_code"] for s in report["samples"]}
+            self.assertIn("h", langs)   # Hindi sample routed to Hindi pipeline
+            self.assertIn("a", langs)
+
+    def test_demo_exit2_when_environment_not_ready(self):
+        mod = self._load_demo()
+
+        def broken_provider(**kw):
+            def boom(lang, repo, device):
+                raise ImportError("No module named 'kokoro'")
+            return KokoroTTSProvider(pipeline_factory=boom,
+                                     out_dir=kw.get("out_dir", tempfile.mkdtemp()))
+
+        with tempfile.TemporaryDirectory() as td, \
+                patch.object(mod, "KokoroTTSProvider", broken_provider):
+            rc = mod.main(["--out", td, "--model-path", "hexgrad/Kokoro-82M"])
+            self.assertEqual(rc, 2)
+
+
 if __name__ == "__main__":
     unittest.main()
