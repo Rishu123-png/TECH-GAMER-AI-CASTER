@@ -58,6 +58,8 @@ class CasterEngine:
         self._recent_events: deque[dict] = deque(maxlen=50)
         self._uncertain_count = 0
         self._latencies: deque[float] = deque(maxlen=100)
+        self._stage_samples: dict[str, list[float]] = {"detect": [], "handle": []}
+        self._last_stages: dict = {}
         self._last_inactivity_check = time.time()
         self._input_status = {"name": self.config.input_mode, "connected": False}
         self.capture_worker = None  # CaptureWorker | None (live preview pump)
@@ -418,14 +420,23 @@ class CasterEngine:
         with self._lock:
             if self.state != STATE_RUNNING:
                 return self.snapshot()
+            t_det = time.time()
             try:
+                # detector measures its own OCR time; total detect time here
                 candidates = self.detector.detect(frame, now=frame.timestamp or t0)
             except Exception as exc:
                 self.last_error = f"vision failed: {type(exc).__name__}"
                 log.warning("%s", self.last_error)
                 candidates = []
+            detect_ms = (time.time() - t_det) * 1000.0
+            t_hand = time.time()
             for ev in candidates:
                 self._handle_event(ev)
+            handle_ms = (time.time() - t_hand) * 1000.0
+            self._stage_samples["detect"] = (self._stage_samples["detect"] + [detect_ms])[-30:]
+            self._stage_samples["handle"] = (self._stage_samples["handle"] + [handle_ms])[-30:]
+            self._last_stages = {"detect_ms": round(detect_ms, 1),
+                                 "handle_ms": round(handle_ms, 1)}
             # Inactivity heartbeat (checked here so rehearsals stay deterministic)
             now = frame.timestamp or t0
             if (self.memory.events and now - self._last_inactivity_check
@@ -566,6 +577,41 @@ class CasterEngine:
         return {"obs": st, "audio_inputs": inputs, "steps": steps,
                 "passed_auto": sum(1 for s in steps if s["done"]), "total_auto": 4}
 
+    def _performance(self) -> dict:
+        """Per-stage latency budget (event→audio), honestly partial.
+
+        Measured stages: OBS acquisition (source stats, when OBS is the
+        input), OCR (detector), detect+handle (engine), LLM generate
+        (last orchestrator decision), TTS speak (audio queue). The sum
+        labelled ``measurable_total_approx_ms`` excludes queue-wait and
+        actual playback duration, which only the target machine's audio
+        path can measure — it is an approximation, never presented as an
+        end-to-end guarantee.
+        """
+        def avg(samples):
+            return round(sum(samples) / len(samples), 1) if samples else None
+
+        audio_st = self.mixer.status()
+        cap_st = self.capture_status()
+        src_st = (cap_st.get("source_status") or {}) if isinstance(cap_st, dict) else {}
+        stages = {
+            "obs_acquire_ms": src_st.get("avg_acquire_ms") if src_st.get("name") == "obs" else None,
+            "ocr_ms": (self.detector.ocr_latency_avg_ms
+                       if self.detector.last_ocr_latency_ms is not None else None),
+            "detect_ms": avg(self._stage_samples["detect"]),
+            "handle_ms": avg(self._stage_samples["handle"]),
+            "llm_generate_ms": self.orchestrator._last_generate_ms,
+            "tts_speak_ms": audio_st.get("avg_tts_ms"),
+            "pipeline_total_ms": round((sum(self._latencies) / len(self._latencies)), 1)
+                                 if self._latencies else None,
+        }
+        parts = [v for v in (stages["detect_ms"], stages["tts_speak_ms"]) if v]
+        stages["measurable_approx_ms"] = round(sum(parts), 1) if parts else None
+        stages["last"] = dict(self._last_stages)
+        stages["note"] = ("acquire+ocr+detect+handle+generate+tts measured where available; "
+                          "queue wait + playback excluded (target-machine audio path)")
+        return stages
+
     # -- snapshot for every dashboard ------------------------------------------------------
     def snapshot(self) -> dict:
         casters = {cid: p.to_dict() for cid, p in self.config.casters.items()}
@@ -590,6 +636,8 @@ class CasterEngine:
             "memory": self.memory.stats(),
             "uncertain_events": self._uncertain_count,
             "avg_latency_ms": round(avg_lat, 1),
+            "timeline": self.memory.timeline(20),
+            "performance": self._performance(),
             "recent_events": list(self._recent_events)[-12:],
             "recent_commentary": list(self._recent_lines)[-12:],
             "decisions": self.orchestrator.decisions[-8:],

@@ -31,7 +31,8 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE TABLE IF NOT EXISTS game_events (
     id TEXT PRIMARY KEY, session_id INTEGER, event_type TEXT,
     confidence REAL, evidence TEXT, player_name TEXT, team_name TEXT,
-    player_count INTEGER, source TEXT, created_at REAL
+    player_count INTEGER, source TEXT, created_at REAL,
+    metadata TEXT DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS commentary_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER,
@@ -64,7 +65,17 @@ class Database:
         self._conn.row_factory = sqlite3.Row
         with self._lock:
             self._conn.executescript(SCHEMA)
+            self._migrate()
             self._conn.commit()
+
+    def _migrate(self) -> None:
+        """Additive migrations for DBs created by older builds (called
+        under the init lock). Currently: game_events.metadata (JSON —
+        OCR confidence, killer, gate, diff evidence per event)."""
+        cols = {r[1] for r in self._conn.execute("PRAGMA table_info(game_events)")}
+        if cols and "metadata" not in cols:
+            self._conn.execute("ALTER TABLE game_events ADD COLUMN metadata TEXT DEFAULT ''")
+            log.info("db migrated: game_events.metadata added")
 
     # -- sessions ----------------------------------------------------------
     def create_session(self, tournament_name, match_name, match_number, game_mode="Free Fire") -> int:
@@ -117,11 +128,24 @@ class Database:
 
     # -- events / commentary ----------------------------------------------
     def save_event(self, session_id: int | None, event: GameEvent) -> None:
+        """Persist one event INCLUDING its metadata JSON (OCR confidence,
+        killer, gate reason, diffs) — the timeline evidence must survive
+        the session. Metadata is truncated defensively; it must never
+        carry secrets (detector metadata is evidence-only by construction).
+        """
+        try:
+            meta_json = json.dumps(event.metadata or {}, default=str)[:2000]
+        except Exception:
+            meta_json = ""
         with self._lock:
             self._conn.execute(
-                "INSERT OR IGNORE INTO game_events VALUES (?,?,?,?,?,?,?,?,?,?)",
+                "INSERT OR IGNORE INTO game_events"
+                " (id, session_id, event_type, confidence, evidence, player_name,"
+                "  team_name, player_count, source, created_at, metadata)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (event.id, session_id, event.type.value, event.confidence, event.evidence,
-                 event.player_name, event.team_name, event.player_count, event.source, event.timestamp))
+                 event.player_name, event.team_name, event.player_count, event.source,
+                 event.timestamp, meta_json))
             self._conn.commit()
 
     def save_commentary(self, session_id: int | None, line: CommentaryLine) -> None:
@@ -159,8 +183,15 @@ class Database:
     # -- reads --------------------------------------------------------------
     def events_for_session(self, session_id: int) -> list[dict]:
         with self._lock:
-            return [dict(r) for r in self._conn.execute(
+            rows = [dict(r) for r in self._conn.execute(
                 "SELECT * FROM game_events WHERE session_id=? ORDER BY created_at", (session_id,))]
+        for row in rows:      # metadata JSON string → dict for timeline consumers
+            raw = row.get("metadata") or ""
+            try:
+                row["metadata"] = json.loads(raw) if raw else {}
+            except Exception:
+                row["metadata"] = {}
+        return rows
 
     def commentary_for_session(self, session_id: int) -> list[dict]:
         with self._lock:

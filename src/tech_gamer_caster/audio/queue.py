@@ -33,6 +33,8 @@ class AudioMixer:
         self.spoken_count = 0
         self.last_spoken_at: float | None = None
         self.speaking_now: CommentaryLine | None = None
+        self.last_tts_ms: float | None = None      # last speak() wall time
+        self._tts_ms_samples: list[float] = []     # rolling average source
 
     # -- lifecycle -----------------------------------------------------------
     def start(self) -> None:
@@ -98,7 +100,11 @@ class AudioMixer:
             profile = self.casters.get(line.speaker) or CasterProfile(line.speaker, line.speaker, "")
             self.speaking_now = line
             try:
+                t_speak = time.time()
                 self.tts.speak(line.text, profile, self.settings.master_volume)
+                self.last_tts_ms = round((time.time() - t_speak) * 1000, 1)
+                self._tts_ms_samples.append(self.last_tts_ms)
+                self._tts_ms_samples = self._tts_ms_samples[-30:]
                 self.spoken_count += 1
                 self.last_spoken_at = time.time()
                 if self.on_spoken:
@@ -119,6 +125,9 @@ class AudioMixer:
             "speaking_speaker": self.speaking_now.speaker if self.speaking_now else None,
             "emergency_muted": self.settings.emergency_muted,
             "spoken_count": self.spoken_count,
+            "last_tts_ms": self.last_tts_ms,
+            "avg_tts_ms": (round(sum(self._tts_ms_samples) / len(self._tts_ms_samples), 1)
+                           if self._tts_ms_samples else None),
             "tts_provider": self.tts.name,
             "tts_simulated": getattr(self.tts, "simulated", False),
             "voice_hint": tts_diagnostics(self.tts.name)["hint"],

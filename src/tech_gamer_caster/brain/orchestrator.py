@@ -33,6 +33,7 @@ class CommentaryOrchestrator:
         self.settings = settings
         self._last_by_type: dict[str, float] = {}
         self.decisions: list[dict] = []   # audit-friendly decision log for the UI
+        self._last_generate_ms: float | None = None
 
     def reset(self) -> None:
         self._last_by_type.clear()
@@ -42,6 +43,7 @@ class CommentaryOrchestrator:
                audio_queue_depth: int = 0, now: float | None = None) -> tuple[list[CommentaryLine], str]:
         now = event.timestamp if now is None else now
         et = event.type
+        self._last_generate_ms = None
         emergency = et in EMERGENCY_EVENT_TYPES
 
         # 1) Verified? (validator already applied by engine for storage,
@@ -70,8 +72,12 @@ class CommentaryOrchestrator:
             self._record(event, [], "queue_full")
             return [], "queue_full: dropping low-priority commentary"
 
-        # 5) Generate dialogue
+        # 5) Generate dialogue (timed: LLM/template latency is a named
+        #    stage in the event→audio budget)
+        t_gen = time.time()
         lines = self.provider.generate(event, memory, casters, self.settings)
+        gen_ms = round((time.time() - t_gen) * 1000, 1)
+        self._last_generate_ms = gen_ms
         lines = [ln for ln in lines if ln.text.strip()]
 
         # 6) Repetition guard (token similarity vs recent lines)
@@ -99,6 +105,9 @@ class CommentaryOrchestrator:
         self.decisions.append({
             "event_type": event.type.value, "decision": decision,
             "lines": [ln.to_dict() for ln in lines], "at": time.time(),
+            "generate_ms": self._last_generate_ms,
+            "event_confidence": round(event.confidence, 3),
+            "ocr_confidence": (event.metadata or {}).get("ocr_confidence"),
         })
         self.decisions = self.decisions[-100:]
         log.info("orchestrator: %s -> %s (%d line(s))", event.type.value, decision, len(lines))

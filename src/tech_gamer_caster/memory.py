@@ -90,6 +90,45 @@ class MatchMemory:
     def recent_events(self, n: int = 8) -> list[GameEvent]:
         return self.events[-n:]
 
+    def timeline(self, limit: int = 50) -> list[dict]:
+        """The ONE structured match timeline both casters share.
+
+        Per verified/stored event: timestamp, type, evidence, EVENT
+        confidence, OCR confidence (when the engine reported one — kept
+        distinct), player/killer names only when verified on screen,
+        player count, and provenance (source + gate). This is the same
+        surface the DB persists, so live context and history agree.
+        """
+        out = []
+        for ev in self.events[-limit:]:
+            meta = ev.metadata or {}
+            out.append({
+                "timestamp": ev.timestamp,
+                "type": ev.type.value,
+                "evidence": ev.evidence,
+                "confidence": round(ev.confidence, 3),
+                "ocr_confidence": meta.get("ocr_confidence"),
+                "confidence_source": meta.get("confidence_source"),
+                "player_name": ev.player_name,
+                "killer": meta.get("killer"),
+                "team_name": ev.team_name,
+                "player_count": ev.player_count,
+                "source": ev.source,
+                "gate": meta.get("gate"),
+                "event_id": ev.id,
+            })
+        return out
+
+    def confirmed_names(self) -> list[str]:
+        """Player names verified on screen so far this match (chronological,
+        unique) — the only names commentary may ever use."""
+        seen: list[str] = []
+        for ev in self.events:
+            for name in (ev.player_name, (ev.metadata or {}).get("killer")):
+                if name and name not in seen:
+                    seen.append(name)
+        return seen
+
     def recent_commentary_texts(self, n: int = 6) -> list[str]:
         return [c.text for c in self.commentary[-n:]]
 
@@ -101,7 +140,10 @@ class MatchMemory:
         if self.current_player_count is not None:
             lines.append(f"Players remaining (last confirmed): {self.current_player_count}")
         for ev in self.recent_events(5):
-            lines.append(f"- [{ev.type.value} conf={ev.confidence:.2f}] {ev.evidence}")
+            meta = ev.metadata or {}
+            ocr = (f" ocr_conf={meta['ocr_confidence']:.2f}"
+                   if isinstance(meta.get("ocr_confidence"), (int, float)) else "")
+            lines.append(f"- [{ev.type.value} conf={ev.confidence:.2f}{ocr}] {ev.evidence}")
         return "\n".join(lines)
 
     def stats(self) -> dict:
